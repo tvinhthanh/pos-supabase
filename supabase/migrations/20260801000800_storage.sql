@@ -4,8 +4,8 @@
 -- product-images: public, dung cho anh mon.
 -- adjustment-attachments: private, dung cho anh doi chung dieu chinh kho/chi phi.
 --
--- Mo hinh 1 quan cho phep authenticated upload/read attachment. Neu mo thanh SaaS
--- nhieu tenant, can nang cap policy theo path organization_id/branch_id.
+-- Path convention for tenant isolation:
+--   <organization_id>/<branch_id>/<file-name>
 -- =============================================================================
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -44,36 +44,82 @@ create policy product_images_authenticated_insert
   on storage.objects
   for insert
   to authenticated
-  with check (bucket_id = 'product-images');
+  with check (
+    bucket_id = 'product-images'
+    and (storage.foldername(name))[1] = app.current_org_id()::text
+    and app.can_access_branch(((storage.foldername(name))[2])::bigint)
+    and app.is_manager_or_above()
+  );
 
 create policy product_images_authenticated_update
   on storage.objects
   for update
   to authenticated
-  using (bucket_id = 'product-images')
-  with check (bucket_id = 'product-images');
+  using (
+    bucket_id = 'product-images'
+    and (storage.foldername(name))[1] = app.current_org_id()::text
+    and app.can_access_branch(((storage.foldername(name))[2])::bigint)
+    and app.is_manager_or_above()
+  )
+  with check (
+    bucket_id = 'product-images'
+    and (storage.foldername(name))[1] = app.current_org_id()::text
+    and app.can_access_branch(((storage.foldername(name))[2])::bigint)
+    and app.is_manager_or_above()
+  );
 
 create policy product_images_authenticated_delete
   on storage.objects
   for delete
   to authenticated
-  using (bucket_id = 'product-images');
+  using (
+    bucket_id = 'product-images'
+    and (storage.foldername(name))[1] = app.current_org_id()::text
+    and app.can_access_branch(((storage.foldername(name))[2])::bigint)
+    and app.is_manager_or_above()
+  );
 
 create policy adjustment_attachments_authenticated_select
   on storage.objects
   for select
   to authenticated
-  using (bucket_id = 'adjustment-attachments');
+  using (
+    bucket_id = 'adjustment-attachments'
+    and (storage.foldername(name))[1] = app.current_org_id()::text
+    and app.can_access_branch(((storage.foldername(name))[2])::bigint)
+  );
 
 create policy adjustment_attachments_authenticated_insert
   on storage.objects
   for insert
   to authenticated
-  with check (bucket_id = 'adjustment-attachments');
+  with check (
+    bucket_id = 'adjustment-attachments'
+    and (storage.foldername(name))[1] = app.current_org_id()::text
+    and app.can_access_branch(((storage.foldername(name))[2])::bigint)
+  );
+
+create policy adjustment_attachments_authenticated_update
+  on storage.objects
+  for update
+  to authenticated
+  using (
+    bucket_id = 'adjustment-attachments'
+    and (storage.foldername(name))[1] = app.current_org_id()::text
+    and app.can_access_branch(((storage.foldername(name))[2])::bigint)
+  )
+  with check (
+    bucket_id = 'adjustment-attachments'
+    and (storage.foldername(name))[1] = app.current_org_id()::text
+    and app.can_access_branch(((storage.foldername(name))[2])::bigint)
+  );
 
 create policy adjustment_attachments_authenticated_delete
   on storage.objects
   for delete
   to authenticated
-  using (bucket_id = 'adjustment-attachments');
-
+  using (
+    bucket_id = 'adjustment-attachments'
+    and (storage.foldername(name))[1] = app.current_org_id()::text
+    and app.can_access_branch(((storage.foldername(name))[2])::bigint)
+  );

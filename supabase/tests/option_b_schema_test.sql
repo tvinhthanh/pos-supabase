@@ -1,56 +1,70 @@
 begin;
 
-select plan(49);
+set search_path = public, extensions, app;
+
+select extensions.plan(49);
 
 -- Core tenant/auth tables
-select ok(to_regclass('public.organizations') is not null, 'organizations table exists');
-select ok(to_regclass('public.branches') is not null, 'branches table exists');
-select ok(to_regclass('public.profiles') is not null, 'profiles table exists');
-select ok(to_regclass('public.user_assignments') is not null, 'user_assignments table exists');
-select ok(to_regclass('public.subscriptions') is not null, 'subscriptions table exists');
+select extensions.ok(to_regclass('public.organizations') is not null, 'organizations table exists');
+select extensions.ok(to_regclass('public.branches') is not null, 'branches table exists');
+select extensions.ok(to_regclass('public.profiles') is not null, 'profiles table exists');
+select extensions.ok(to_regclass('public.user_assignments') is not null, 'user_assignments table exists');
+select extensions.ok(to_regclass('public.subscriptions') is not null, 'subscriptions table exists');
 
 -- POS/catalog tables
-select ok(to_regclass('public.products') is not null, 'products table exists');
-select ok(to_regclass('public.ingredients') is not null, 'ingredients table exists');
-select ok(to_regclass('public.product_recipes') is not null, 'product_recipes table exists');
-select ok(to_regclass('public.customers') is not null, 'customers table exists');
-select ok(to_regclass('public.vouchers') is not null, 'vouchers table exists');
-select ok(to_regclass('public.tables') is not null, 'restaurant tables table exists');
+select extensions.ok(to_regclass('public.products') is not null, 'products table exists');
+select extensions.ok(to_regclass('public.ingredients') is not null, 'ingredients table exists');
+select extensions.ok(to_regclass('public.product_recipes') is not null, 'product_recipes table exists');
+select extensions.ok(to_regclass('public.customers') is not null, 'customers table exists');
+select extensions.ok(to_regclass('public.vouchers') is not null, 'vouchers table exists');
+select extensions.ok(to_regclass('public.tables') is not null, 'restaurant tables table exists');
 
 -- Business ledger tables
-select ok(to_regclass('public.shifts') is not null, 'shifts table exists');
-select ok(to_regclass('public.sales_orders') is not null, 'sales_orders table exists');
-select ok(to_regclass('public.sales_order_items') is not null, 'sales_order_items table exists');
-select ok(to_regclass('public.payments') is not null, 'payments table exists');
-select ok(to_regclass('public.cashbook') is not null, 'cashbook table exists');
-select ok(to_regclass('public.stock_movements') is not null, 'stock_movements table exists');
-select ok(to_regclass('public.refunds') is not null, 'refunds table exists');
-select ok(to_regclass('public.inventory_imports') is not null, 'inventory_imports table exists');
-select ok(to_regclass('public.expenses') is not null, 'expenses table exists');
-select ok(to_regclass('public.audit_logs') is not null, 'audit_logs table exists');
-select ok(to_regclass('public.domain_events') is not null, 'domain_events table exists');
+select extensions.ok(to_regclass('public.shifts') is not null, 'shifts table exists');
+select extensions.ok(to_regclass('public.sales_orders') is not null, 'sales_orders table exists');
+select extensions.ok(to_regclass('public.sales_order_items') is not null, 'sales_order_items table exists');
+select extensions.ok(to_regclass('public.payments') is not null, 'payments table exists');
+select extensions.ok(to_regclass('public.cashbook') is not null, 'cashbook table exists');
+select extensions.ok(to_regclass('public.stock_movements') is not null, 'stock_movements table exists');
+select extensions.ok(to_regclass('public.refunds') is not null, 'refunds table exists');
+select extensions.ok(to_regclass('public.inventory_imports') is not null, 'inventory_imports table exists');
+select extensions.ok(to_regclass('public.expenses') is not null, 'expenses table exists');
+select extensions.ok(to_regclass('public.audit_logs') is not null, 'audit_logs table exists');
+select extensions.ok(to_regclass('public.domain_events') is not null, 'domain_events table exists');
 
 -- Public RPC entrypoints
-select ok(to_regprocedure('public.create_sales_order(bigint,jsonb)') is not null, 'create_sales_order RPC exists');
-select ok(to_regprocedure('public.open_shift(bigint,bigint,text)') is not null, 'open_shift RPC exists');
-select ok(to_regprocedure('public.close_shift(bigint,bigint,text)') is not null, 'close_shift RPC exists');
-select ok(to_regprocedure('public.create_inventory_import(bigint,jsonb)') is not null, 'create_inventory_import RPC exists');
-select ok(to_regprocedure('public.create_expense(bigint,jsonb)') is not null, 'create_expense RPC exists');
-select ok(to_regprocedure('public.refund_order(bigint,jsonb)') is not null, 'refund_order RPC exists');
-select ok(to_regprocedure('public.approve_inventory_adjustment(bigint,boolean,text)') is not null, 'approve_inventory_adjustment RPC exists');
-select ok(to_regprocedure('public.pay_supplier_debt(bigint,jsonb)') is not null, 'pay_supplier_debt RPC exists');
-select ok(to_regprocedure('public.request_price_change(bigint,jsonb)') is not null, 'request_price_change RPC exists');
-select ok(to_regprocedure('public.approve_price_change(bigint,boolean,text)') is not null, 'approve_price_change RPC exists');
-select ok(to_regprocedure('public.cancel_order_item(bigint,bigint,text)') is not null, 'cancel_order_item RPC exists');
+select extensions.ok(to_regprocedure('public.create_sales_order(bigint,jsonb)') is not null, 'create_sales_order RPC exists');
+select extensions.ok(to_regprocedure('public.open_shift(bigint,bigint,text)') is not null, 'open_shift RPC exists');
+select extensions.ok(to_regprocedure('public.close_shift(bigint,bigint,text)') is not null, 'close_shift RPC exists');
+select extensions.ok(to_regprocedure('public.create_inventory_import(bigint,jsonb)') is not null, 'create_inventory_import RPC exists');
+select extensions.ok(to_regprocedure('public.create_expense(bigint,jsonb)') is not null, 'create_expense RPC exists');
+select extensions.ok(to_regprocedure('public.refund_order(bigint,jsonb)') is not null, 'refund_order RPC exists');
+select extensions.ok(to_regprocedure('public.approve_inventory_adjustment(bigint,boolean,text)') is not null, 'approve_inventory_adjustment RPC exists');
+select extensions.ok(to_regprocedure('public.pay_supplier_debt(bigint,jsonb)') is not null, 'pay_supplier_debt RPC exists');
+select extensions.ok(to_regprocedure('public.request_price_change(bigint,jsonb)') is not null, 'request_price_change RPC exists');
+select extensions.ok(to_regprocedure('public.approve_price_change(bigint,boolean,text)') is not null, 'approve_price_change RPC exists');
+select extensions.ok(to_regprocedure('public.cancel_order_item(bigint,bigint,text)') is not null, 'cancel_order_item RPC exists');
 
 -- Internal helpers
-select ok(to_regprocedure('app.log_cashbook(bigint,bigint,app.cashbook_type,text,bigint,app.payment_method,text,bigint,text,bigint)') is not null, 'app.log_cashbook helper exists');
-select ok(to_regprocedure('app.recalc_product_availability(bigint,bigint,bigint)') is not null, 'app.recalc_product_availability helper exists');
-select ok(to_regprocedure('app.assert_branch_access(bigint)') is not null, 'app.assert_branch_access helper exists');
-select ok(to_regprocedure('app.assert_service(bigint,app.service_code)') is not null, 'app.assert_service helper exists');
+select extensions.ok(
+  exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' and p.proname = 'log_cashbook'),
+  'app.log_cashbook helper exists'
+);
+select extensions.ok(
+  exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' and p.proname = 'recalc_product_availability'),
+  'app.recalc_product_availability helper exists'
+);
+select extensions.ok(
+  exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' and p.proname = 'assert_branch_access'),
+  'app.assert_branch_access helper exists'
+);
+select extensions.ok(
+  exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' and p.proname = 'assert_service'),
+  'app.assert_service helper exists'
+);
 
 -- Critical invariants
-select ok(
+select extensions.ok(
   exists (
     select 1
     from pg_indexes
@@ -61,7 +75,7 @@ select ok(
   'only one open shift per branch index exists'
 );
 
-select ok(
+select extensions.ok(
   exists (
     select 1
     from pg_trigger
@@ -70,7 +84,7 @@ select ok(
   'cashbook append-only trigger exists'
 );
 
-select ok(
+select extensions.ok(
   exists (
     select 1
     from pg_trigger
@@ -79,7 +93,7 @@ select ok(
   'stock_movements append-only trigger exists'
 );
 
-select ok(
+select extensions.ok(
   exists (
     select 1
     from pg_trigger
@@ -88,7 +102,7 @@ select ok(
   'order item snapshot immutability trigger exists'
 );
 
-select ok(
+select extensions.ok(
   exists (
     select 1
     from pg_trigger
@@ -97,7 +111,7 @@ select ok(
   'product price guard trigger exists'
 );
 
-select ok(
+select extensions.ok(
   exists (
     select 1
     from pg_trigger
@@ -106,7 +120,7 @@ select ok(
   'supplier debt guard trigger exists'
 );
 
-select ok(
+select extensions.ok(
   exists (
     select 1
     from pg_policy
@@ -116,7 +130,7 @@ select ok(
   'branches_select policy exists'
 );
 
-select ok(
+select extensions.ok(
   not exists (
     select 1
     from pg_policy
@@ -126,7 +140,7 @@ select ok(
   'sales_orders has no direct insert/update all-policy; writes must go through RPC'
 );
 
-select ok(
+select extensions.ok(
   exists (
     select 1
     from pg_constraint
@@ -136,7 +150,7 @@ select ok(
   'cashbook balance math constraint exists'
 );
 
-select ok(
+select extensions.ok(
   exists (
     select 1
     from pg_constraint
@@ -146,7 +160,7 @@ select ok(
   'sales order final amount math constraint exists'
 );
 
-select ok(
+select extensions.ok(
   exists (
     select 1
     from pg_type
@@ -156,7 +170,7 @@ select ok(
   'payment_method enum exists'
 );
 
-select ok(
+select extensions.ok(
   exists (
     select 1
     from pg_type
@@ -166,6 +180,6 @@ select ok(
   'service_code enum exists'
 );
 
-select * from finish();
+select * from extensions.finish();
 
 rollback;

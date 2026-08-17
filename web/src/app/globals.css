@@ -3,41 +3,164 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: dark;
+  /* Light Mode Variables */
+  --background: #f8fafc;
+  --foreground: #090d16;
+  
+  --slate-950: #f8fafc;
+  --slate-900: #ffffff;
+  --slate-850: #f1f5f9;
+  --slate-800: #e2e8f0;
+  --slate-700: #cbd5e1;
+  --slate-600: #94a3b8;
+  --slate-500: #64748b;
+  --slate-400: #475569;
+  --slate-300: #334155;
+  --slate-200: #1e293b;
+  --slate-100: #0f172a;
+  
+  --glass-panel-bg: rgba(255, 255, 255, 0.75);
+  --glass-panel-border: rgba(15, 23, 42, 0.08);
+  --glass-card-bg: rgba(255, 255, 255, 0.6);
+  --glass-card-border: rgba(15, 23, 42, 0.06);
+  
+  --body-bg-radial: 
+    radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.04) 0px, transparent 50%),
+    radial-gradient(at 50% 0%, rgba(139, 92, 246, 0.03) 0px, transparent 50%),
+    radial-gradient(at 100% 0%, rgba(16, 185, 129, 0.03) 0px, transparent 50%);
 }
 
-html,
+.dark {
+  /* Dark Mode Variables */
+  --background: #070913;
+  --foreground: #f8fafc;
+  
+  --slate-950: #070913;
+  --slate-900: #0a0f1d;
+  --slate-850: #12192c;
+  --slate-800: #1e293b;
+  --slate-700: #334155;
+  --slate-600: #475569;
+  --slate-500: #64748b;
+  --slate-400: #94a3b8;
+  --slate-300: #cbd5e1;
+  --slate-200: #e2e8f0;
+  --slate-100: #f8fafc;
+  
+  --glass-panel-bg: rgba(10, 15, 30, 0.75);
+  --glass-panel-border: rgba(255, 255, 255, 0.06);
+  --glass-card-bg: rgba(15, 22, 42, 0.45);
+  --glass-card-border: rgba(255, 255, 255, 0.04);
+  
+  --body-bg-radial: 
+    radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.08) 0px, transparent 50%),
+    radial-gradient(at 50% 0%, rgba(139, 92, 246, 0.05) 0px, transparent 50%),
+    radial-gradient(at 100% 0%, rgba(16, 185, 129, 0.05) 0px, transparent 50%);
+}
+
 body {
-  min-height: 100%;
-  background: #020617;
+  color: var(--foreground);
+  background-color: var(--background);
+  background-image: var(--body-bg-radial);
+  background-attachment: fixed;
+  font-family: 'Outfit', sans-serif;
+  overflow-x: hidden;
 }
 
-body {
-  color: #e2e8f0;
+/* Premium Scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--background);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--slate-800);
+  border-radius: 9999px;
+  border: 2px solid var(--background);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--slate-500);
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: #334155 #020617;
+/* Glassmorphism Panel (Sidebar, Header, Modals) */
+.glass-panel {
+  background: var(--glass-panel-bg);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--glass-panel-border);
 }
 
-.panel {
-  @apply rounded-2xl border border-slate-800 bg-slate-900/75 shadow-xl shadow-black/20 backdrop-blur;
+/* Glassmorphism Card with glowing gradient border on hover */
+.glass-card {
+  background: var(--glass-card-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--glass-card-border);
+  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.05);
 }
 
-.input {
-  @apply w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-indigo-500;
+.dark .glass-card {
+  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.4);
 }
 
-.btn-primary {
-  @apply rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500;
+.glass-card:hover {
+  background: var(--slate-900);
+  border-color: rgba(99, 102, 241, 0.3);
+  transform: translateY(-4px);
+  box-shadow: 0 20px 40px -15px rgba(99, 102, 241, 0.15), 0 0 15px rgba(99, 102, 241, 0.05);
 }
 
-.btn-secondary {
-  @apply rounded-xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:text-slate-600;
+.dark .glass-card:hover {
+  background: rgba(20, 31, 58, 0.6);
+  box-shadow: 0 20px 40px -15px rgba(99, 102, 241, 0.25), 0 0 15px rgba(99, 102, 241, 0.1);
 }
 
-.btn-danger {
-  @apply rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500;
+/* Custom glow utility */
+.glow-indigo {
+  box-shadow: 0 0 20px rgba(99, 102, 241, 0.15);
 }
 
+/* Force modern border-radius globally to replace standard retro sharp corners */
+.rounded-md {
+  border-radius: 12px !important; /* Override md to 12px (xl equivalent) */
+}
+.rounded-lg {
+  border-radius: 16px !important; /* Override lg to 16px (2xl equivalent) */
+}
+.rounded-xl {
+  border-radius: 14px !important;
+}
+.rounded-2xl {
+  border-radius: 20px !important;
+}
+
+/* Vibrant Buttons and Active Tabs styling */
+.active-tab-glow {
+  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
+}
+
+/* Input Fields styling overrides */
+input[type="text"], input[type="number"], input[type="password"], input[type="date"], select, textarea {
+  border-radius: 12px !important;
+  background-color: var(--slate-900) !important;
+  border-color: var(--slate-800) !important;
+  color: var(--foreground) !important;
+  transition: all 0.2s ease-in-out;
+}
+input[type="text"]:focus, input[type="number"]:focus, input[type="password"]:focus, input[type="date"]:focus, select:focus, textarea:focus {
+  border-color: rgba(99, 102, 241, 0.8) !important;
+  box-shadow: 0 0 10px rgba(99, 102, 241, 0.15) !important;
+}
+
+/* @media print for 80mm thermal receipt */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+}

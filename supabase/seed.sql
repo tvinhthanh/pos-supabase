@@ -1,23 +1,18 @@
 -- =============================================================================
--- Seed bootstrap cho mo hinh 1 quan / 1 chi nhanh.
+-- Production-safe seed bootstrap.
 --
--- Cach dung:
---   1. Chay migrations truoc.
---   2. Tao owner trong Supabase Auth.
---   3. Cap nhat bien o block "owner_user" bang UUID auth.users.id cua owner.
---   4. Chay file nay tren database dev/prod lan dau.
---
--- File idempotent: co the chay lai de dam bao org/branch/subscription/default data.
+-- This file creates only tenant, branch, subscription, catalog-support, and
+-- approval defaults. It deliberately does not create Supabase Auth users or
+-- default passwords. For local demo users, run supabase/seed.local.sql manually
+-- against a local database after migrations.
 -- =============================================================================
 
 do $$
 declare
-  v_owner_user_id uuid := null; -- TODO: dien auth.users.id cua owner sau khi tao user
-  v_plan_id       bigint;
-  v_org_id        bigint;
-  v_branch_id     bigint;
-  v_area_id       bigint;
-  v_owner_exists  boolean;
+  v_plan_id   bigint;
+  v_org_id    bigint;
+  v_branch_id bigint;
+  v_area_id   bigint;
 begin
   insert into public.subscription_plans (
     name, price, max_branches, max_users, service_codes, is_active
@@ -43,14 +38,14 @@ begin
   returning id into v_plan_id;
 
   insert into public.organizations (name, plan_id, isolation_mode, is_active)
-  select 'Quan mac dinh', v_plan_id, 'shared', true
+  select 'Default Restaurant', v_plan_id, 'shared', true
   where not exists (
-    select 1 from public.organizations where name = 'Quan mac dinh'
+    select 1 from public.organizations where name = 'Default Restaurant'
   );
 
   select id into v_org_id
   from public.organizations
-  where name = 'Quan mac dinh'
+  where name = 'Default Restaurant'
   order by id
   limit 1;
 
@@ -60,18 +55,18 @@ begin
    where id = v_org_id;
 
   insert into public.branches (organization_id, name, address, phone, is_active)
-  select v_org_id, 'Chi nhanh chinh', null, null, true
+  select v_org_id, 'Main Branch', null, null, true
   where not exists (
     select 1
     from public.branches
     where organization_id = v_org_id
-      and name = 'Chi nhanh chinh'
+      and name = 'Main Branch'
   );
 
   select id into v_branch_id
   from public.branches
   where organization_id = v_org_id
-    and name = 'Chi nhanh chinh'
+    and name = 'Main Branch'
   order by id
   limit 1;
 
@@ -91,24 +86,24 @@ begin
     expires_at = excluded.expires_at;
 
   insert into public.areas (organization_id, branch_id, name)
-  select v_org_id, v_branch_id, 'Tang 1'
+  select v_org_id, v_branch_id, 'Main Floor'
   where not exists (
     select 1
     from public.areas
     where branch_id = v_branch_id
-      and name = 'Tang 1'
+      and name = 'Main Floor'
   );
 
   select id into v_area_id
   from public.areas
   where branch_id = v_branch_id
-    and name = 'Tang 1'
+    and name = 'Main Floor'
   order by id
   limit 1;
 
   insert into public.tables (organization_id, branch_id, area_id, name, is_active)
   select v_org_id, v_branch_id, v_area_id, table_name, true
-  from unnest(array['Ban 1', 'Ban 2', 'Ban 3', 'Mang ve']) as table_name
+  from unnest(array['Table 1', 'Table 2', 'Table 3', 'Takeaway']) as table_name
   where not exists (
     select 1
     from public.tables t
@@ -120,11 +115,11 @@ begin
   insert into public.expense_categories (
     organization_id, branch_id, code, name, sub_categories
   ) values
-    (v_org_id, v_branch_id, 'ingredients', 'Nguyen lieu', array['Nhap bo sung', 'Van chuyen']),
-    (v_org_id, v_branch_id, 'operations', 'Van hanh', array['Dien', 'Nuoc', 'Internet', 'Thue mat bang']),
-    (v_org_id, v_branch_id, 'payroll', 'Nhan su', array['Luong', 'Thuong', 'Phu cap']),
-    (v_org_id, v_branch_id, 'marketing', 'Marketing', array['Quang cao', 'Khuyen mai']),
-    (v_org_id, v_branch_id, 'others', 'Khac', array['Khac'])
+    (v_org_id, v_branch_id, 'ingredients', 'Ingredients', array['Restock', 'Delivery']),
+    (v_org_id, v_branch_id, 'operations', 'Operations', array['Electricity', 'Water', 'Internet', 'Rent']),
+    (v_org_id, v_branch_id, 'payroll', 'Payroll', array['Salary', 'Bonus', 'Allowance']),
+    (v_org_id, v_branch_id, 'marketing', 'Marketing', array['Ads', 'Promotion']),
+    (v_org_id, v_branch_id, 'others', 'Other', array['Other'])
   on conflict (branch_id, code) do update set
     name = excluded.name,
     sub_categories = excluded.sub_categories;
@@ -144,37 +139,6 @@ begin
     owner_approve_above = excluded.owner_approve_above,
     is_enabled = excluded.is_enabled;
 
-  if v_owner_user_id is not null then
-    select exists (
-      select 1 from auth.users where id = v_owner_user_id
-    ) into v_owner_exists;
-
-    if not v_owner_exists then
-      raise exception 'Owner auth user % khong ton tai. Tao user trong Supabase Auth truoc.', v_owner_user_id
-        using errcode = '22023';
-    end if;
-
-    insert into public.profiles (
-      id, username, full_name, is_active, role, organization_id, branch_id
-    ) values (
-      v_owner_user_id, 'owner', 'Chu quan', true, 'owner', v_org_id, v_branch_id
-    )
-    on conflict (id) do update set
-      is_active = true,
-      role = 'owner',
-      organization_id = v_org_id,
-      branch_id = v_branch_id,
-      updated_at = now();
-
-    insert into public.user_assignments (
-      user_id, organization_id, branch_id, role
-    ) values (
-      v_owner_user_id, v_org_id, null, 'owner'
-    )
-    on conflict (user_id, organization_id, (coalesce(branch_id, -1))) do update set
-      role = 'owner';
-  end if;
-
-  raise notice 'Bootstrap complete: organization_id=%, branch_id=%, owner_user_id=%',
-    v_org_id, v_branch_id, v_owner_user_id;
+  raise notice 'Production seed complete: organization_id=%, branch_id=%',
+    v_org_id, v_branch_id;
 end $$;

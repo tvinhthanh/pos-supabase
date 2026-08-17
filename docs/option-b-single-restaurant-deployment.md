@@ -14,9 +14,9 @@ Với 1 quán, vẫn giữ `organizations` và `branches` để sau này mở th
 ## Thứ tự triển khai
 
 1. Chạy migrations trong `supabase/migrations`.
-2. Tạo owner trong Supabase Auth.
-3. Mở `supabase/seed.sql`, điền `v_owner_user_id` bằng UUID của owner.
-4. Chạy `supabase/seed.sql`.
+2. Chạy `supabase/seed.sql` để tạo org/branch/subscription/default data.
+3. Tạo owner trong Supabase Auth.
+4. Tạo/cập nhật `profiles` và `user_assignments` cho owner bằng UUID Auth vừa tạo.
 5. Frontend login bằng Supabase Auth.
 6. Frontend lấy `profiles.branch_id` làm `activeBranchId`.
 7. Các thao tác tiền/kho gọi RPC, không insert nhiều bảng thủ công từ frontend.
@@ -202,8 +202,23 @@ supabase db reset
 supabase test db
 ```
 
-`supabase test db` sẽ chạy pgTAP test ở `supabase/tests/option_b_schema_test.sql`.
+Với linked Supabase project, không cần Docker local cho DB checks:
+
+```bash
+supabase migration list --linked
+supabase db lint --linked --schema app,public --level warning --fail-on error
+supabase test db --linked
+supabase db advisors --linked --level warn --fail-on error
+```
+
+`supabase test db` sẽ chạy pgTAP test ở `supabase/tests/option_b_schema_test.sql` và `supabase/tests/option_b_e2e_test.sql`.
+E2E mutating flow là local-only; linked production test sẽ skip flow này có chủ đích.
 Repo này dùng port local Supabase `55321/55322/55323/...` để không xung đột project khác đang dùng `54321/54322/54323`.
+
+Ghi chú seed:
+
+- `supabase/seed.sql` là production-safe, không tạo `auth.users` và không chứa mật khẩu mặc định.
+- `supabase/seed.local.sql` chỉ dành cho demo/local, có thể tạo user mẫu. Không chạy file này ở production.
 
 1. Login owner.
 2. Kiểm tra owner đọc được branch mặc định.
