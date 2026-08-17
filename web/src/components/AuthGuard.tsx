@@ -70,7 +70,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
       localStorage.setItem("melio_token", accessToken);
       setToken(accessToken);
     } catch (err: any) {
-      setError(err.response?.data?.detail || "Đăng nhập thất bại. Kiểm tra tài khoản, mật khẩu và kết nối Supabase.");
+      setError(err.response?.data?.detail || err.message || "Đăng nhập thất bại. Kiểm tra tài khoản, mật khẩu và kết nối Supabase.");
     } finally {
       setLoading(false);
     }
