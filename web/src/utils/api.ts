@@ -1,4 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { normalizeVietnameseText } from "@/utils/text";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "http://127.0.0.1:55321";
@@ -11,11 +11,29 @@ const LOGIN_EMAIL_ALIASES: Record<string, string> = {
 
 export const API_URL = SUPABASE_URL;
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: true,
+let supabaseClient: SupabaseClient | null = null;
+
+function getSupabase(): SupabaseClient {
+  if (!SUPABASE_ANON_KEY) {
+    throw new Error("Missing NEXT_PUBLIC_SUPABASE_ANON_KEY. Set it in Vercel Environment Variables before using the app.");
+  }
+
+  supabaseClient ??= createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+    },
+  });
+
+  return supabaseClient;
+}
+
+export const supabase = new Proxy({} as SupabaseClient, {
+  get(_target, property, receiver) {
+    const client = getSupabase();
+    const value = Reflect.get(client, property, receiver);
+    return typeof value === "function" ? value.bind(client) : value;
   },
 });
 
@@ -59,7 +77,7 @@ function unsupportedFeature(feature: string): never {
 }
 
 async function requireProfile() {
-  const { data: userData, error: userError } = await supabase.auth.getUser();
+  const { data: userData, error: userError } = await getSupabase().auth.getUser();
   if (userError) toApiError(userError);
   if (!userData.user) {
     const error: any = new Error("Not authenticated");
@@ -141,19 +159,19 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
   const { branchId, organizationId } = await activeContext();
 
   if (path === "/api/v1/pos/products") {
-    const { data, error } = await supabase.from("products").select("*").eq("branch_id", branchId).eq("is_active", true).order("name");
+    const { data, error } = await getSupabase().from("products").select("*").eq("branch_id", branchId).eq("is_active", true).order("name");
     if (error) toApiError(error);
     return asResponse(data || []);
   }
 
   if (path === "/api/v1/inventory/ingredients") {
-    const { data, error } = await supabase.from("ingredients").select("*").eq("branch_id", branchId).eq("is_active", true).order("name");
+    const { data, error } = await getSupabase().from("ingredients").select("*").eq("branch_id", branchId).eq("is_active", true).order("name");
     if (error) toApiError(error);
     return asResponse(data || []);
   }
 
   if (path === "/api/v1/suppliers") {
-    const { data, error } = await supabase.from("suppliers").select("*").eq("branch_id", branchId).eq("is_active", true).order("name");
+    const { data, error } = await getSupabase().from("suppliers").select("*").eq("branch_id", branchId).eq("is_active", true).order("name");
     if (error) toApiError(error);
     return asResponse(data || []);
   }
@@ -212,13 +230,13 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
   }
 
   if (path === "/api/v1/tables/areas") {
-    const { data, error } = await supabase.from("areas").select("*").eq("branch_id", branchId).order("name");
+    const { data, error } = await getSupabase().from("areas").select("*").eq("branch_id", branchId).order("name");
     if (error) toApiError(error);
     return asResponse(data || []);
   }
 
   if (path === "/api/v1/tables/tables") {
-    const { data, error } = await supabase.from("tables").select("*").eq("branch_id", branchId).eq("is_active", true);
+    const { data, error } = await getSupabase().from("tables").select("*").eq("branch_id", branchId).eq("is_active", true);
     if (error) toApiError(error);
     return asResponse((data || []).sort((a: any, b: any) =>
       a.name.localeCompare(b.name, "vi", { numeric: true, sensitivity: "base" })
@@ -226,27 +244,27 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
   }
 
   if (path === "/api/v1/pos/customers") {
-    const { data, error } = await supabase.from("customers").select("*").eq("branch_id", branchId).order("created_at", { ascending: false });
+    const { data, error } = await getSupabase().from("customers").select("*").eq("branch_id", branchId).order("created_at", { ascending: false });
     if (error) toApiError(error);
     return asResponse(data || []);
   }
 
   if (path === "/api/v1/pos/customers/search") {
     const phone = query.get("phone") || "";
-    const { data, error } = await supabase.from("customers").select("*").eq("branch_id", branchId).eq("phone", phone).maybeSingle();
+    const { data, error } = await getSupabase().from("customers").select("*").eq("branch_id", branchId).eq("phone", phone).maybeSingle();
     if (error) toApiError(error);
     return asResponse(data);
   }
 
   if (path.startsWith("/api/v1/pos/vouchers/")) {
     const code = decodeURIComponent(path.split("/").pop() || "");
-    const { data, error } = await supabase.from("vouchers").select("*").eq("branch_id", branchId).ilike("code", code).eq("is_active", true).maybeSingle();
+    const { data, error } = await getSupabase().from("vouchers").select("*").eq("branch_id", branchId).ilike("code", code).eq("is_active", true).maybeSingle();
     if (error) toApiError(error);
     return asResponse(data);
   }
 
   if (path === "/api/v1/cashbook") {
-    const { data, error } = await supabase.from("cashbook").select("*").eq("branch_id", branchId).order("date", { ascending: false }).limit(100);
+    const { data, error } = await getSupabase().from("cashbook").select("*").eq("branch_id", branchId).order("date", { ascending: false }).limit(100);
     if (error) toApiError(error);
     return asResponse(data || []);
   }
@@ -256,25 +274,25 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
   }
 
   if (path === "/api/v1/expenses") {
-    const { data, error } = await supabase.from("expenses").select("*").eq("branch_id", branchId).order("date", { ascending: false });
+    const { data, error } = await getSupabase().from("expenses").select("*").eq("branch_id", branchId).order("date", { ascending: false });
     if (error) toApiError(error);
     return asResponse(data || []);
   }
 
   if (path === "/api/v1/expenses/categories") {
-    const { data, error } = await supabase.from("expense_categories").select("*").eq("branch_id", branchId).order("name");
+    const { data, error } = await getSupabase().from("expense_categories").select("*").eq("branch_id", branchId).order("name");
     if (error) toApiError(error);
     return asResponse(data || []);
   }
 
   if (path === "/api/v1/shifts") {
-    const { data, error } = await supabase.from("shifts").select("*").eq("branch_id", branchId).order("id", { ascending: false });
+    const { data, error } = await getSupabase().from("shifts").select("*").eq("branch_id", branchId).order("id", { ascending: false });
     if (error) toApiError(error);
     return asResponse(data || []);
   }
 
   if (path === "/api/v1/shifts/current") {
-    const { data, error } = await supabase.from("shifts").select("*").eq("branch_id", branchId).eq("status", "open").order("id", { ascending: false }).limit(1).maybeSingle();
+    const { data, error } = await getSupabase().from("shifts").select("*").eq("branch_id", branchId).eq("status", "open").order("id", { ascending: false }).limit(1).maybeSingle();
     if (error) toApiError(error);
     return asResponse(data);
   }
@@ -288,19 +306,19 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
   }
 
   if (path === "/api/v1/adjustments") {
-    const { data, error } = await supabase.from("inventory_adjustments").select("*").eq("branch_id", branchId).order("created_at", { ascending: false });
+    const { data, error } = await getSupabase().from("inventory_adjustments").select("*").eq("branch_id", branchId).order("created_at", { ascending: false });
     if (error) toApiError(error);
     return asResponse(data || []);
   }
 
   if (path === "/api/v1/marketing/campaigns") {
-    const { data, error } = await supabase.from("marketing_campaigns").select("*").eq("branch_id", branchId).order("created_at", { ascending: false });
+    const { data, error } = await getSupabase().from("marketing_campaigns").select("*").eq("branch_id", branchId).order("created_at", { ascending: false });
     if (error) toApiError(error);
     return asResponse(data || []);
   }
 
   if (path === "/api/v1/auth/users") {
-    const { data, error } = await supabase.rpc("list_branch_users", { p_branch_id: branchId });
+    const { data, error } = await getSupabase().rpc("list_branch_users", { p_branch_id: branchId });
     if (error) toApiError(error);
     return asResponse((data || []).map((user: any) => ({
       ...user,
@@ -314,22 +332,22 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
   }
 
   if (path === "/api/v1/auth/super/organizations" || path === "/api/v1/auth/super/stores") {
-    const { data, error } = await supabase.from("organizations").select("*").order("created_at", { ascending: false });
+    const { data, error } = await getSupabase().from("organizations").select("*").order("created_at", { ascending: false });
     if (error) toApiError(error);
     return asResponse(data || []);
   }
 
   if (path.startsWith("/api/v1/auth/super/audit-logs")) {
-    const { data, error } = await supabase.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(100);
+    const { data, error } = await getSupabase().from("audit_logs").select("*").order("created_at", { ascending: false }).limit(100);
     if (error) toApiError(error);
     return asResponse(data || []);
   }
 
   if (path === "/api/v1/auth/super/stats" || path === "/api/v1/reports/saas-metrics") {
     const [{ count: organizations }, { count: branches }, { count: activeSubscriptions }] = await Promise.all([
-      supabase.from("organizations").select("id", { count: "exact", head: true }),
-      supabase.from("branches").select("id", { count: "exact", head: true }),
-      supabase.from("subscriptions").select("id", { count: "exact", head: true }).eq("status", "active"),
+      getSupabase().from("organizations").select("id", { count: "exact", head: true }),
+      getSupabase().from("branches").select("id", { count: "exact", head: true }),
+      getSupabase().from("subscriptions").select("id", { count: "exact", head: true }).eq("status", "active"),
     ]);
     return asResponse({
       organizations: organizations || 0,
@@ -354,7 +372,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   if (path === "/api/v1/auth/login") {
     const username = payload instanceof URLSearchParams ? payload.get("username") : payload?.username;
     const password = payload instanceof URLSearchParams ? payload.get("password") : payload?.password;
-    const { data, error } = await supabase.auth.signInWithPassword({ email: normalizeEmail(username || ""), password: password || "" });
+    const { data, error } = await getSupabase().auth.signInWithPassword({ email: normalizeEmail(username || ""), password: password || "" });
     if (error) toApiError(error);
     if (typeof window !== "undefined") localStorage.setItem("melio_token", data.session?.access_token || "");
     return asResponse({ access_token: data.session?.access_token, user: data.user });
@@ -363,7 +381,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   const { branchId, organizationId, profile } = await activeContext();
 
   if (path === "/api/v1/shifts/open") {
-    const { data, error } = await supabase.rpc("open_shift", {
+    const { data, error } = await getSupabase().rpc("open_shift", {
       p_branch_id: branchId,
       p_opening_balance: payload?.opening_balance || 0,
       p_notes: payload?.notes || null,
@@ -373,7 +391,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   }
 
   if (path === "/api/v1/shifts/close") {
-    const { data, error } = await supabase.rpc("close_shift", {
+    const { data, error } = await getSupabase().rpc("close_shift", {
       p_branch_id: branchId,
       p_closing_balance: payload?.closing_balance || 0,
       p_notes: payload?.notes || null,
@@ -393,7 +411,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
     const payments = status === "draft"
       ? []
       : (payload?.payments?.length ? payload.payments : [{ method, amount: total, transaction_ref: null }]);
-    const { data, error } = await supabase.rpc("create_sales_order", {
+    const { data, error } = await getSupabase().rpc("create_sales_order", {
       p_branch_id: branchId,
       p_payload: {
         items,
@@ -427,7 +445,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   const completeDraftMatch = path.match(/^\/api\/v1\/pos\/orders\/(\d+)\/complete$/);
   if (completeDraftMatch) {
     const orderId = Number(completeDraftMatch[1]);
-    const { data, error } = await supabase.rpc("complete_draft_order", {
+    const { data, error } = await getSupabase().rpc("complete_draft_order", {
       p_branch_id: branchId,
       p_order_id: orderId,
       p_payload: {
@@ -463,7 +481,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   }
 
   if (path === "/api/v1/inventory/ingredients") {
-    const { data, error } = await supabase.from("ingredients").insert({
+    const { data, error } = await getSupabase().from("ingredients").insert({
       organization_id: organizationId,
       branch_id: branchId,
       name: payload?.name,
@@ -476,7 +494,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   }
 
   if (path === "/api/v1/inventory/imports") {
-    const { data, error } = await supabase.rpc("create_inventory_import", {
+    const { data, error } = await getSupabase().rpc("create_inventory_import", {
       p_branch_id: branchId,
       p_payload: {
         supplier_id: payload?.supplier_id || null,
@@ -490,7 +508,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   }
 
   if (path === "/api/v1/expenses") {
-    const { data, error } = await supabase.rpc("create_expense", {
+    const { data, error } = await getSupabase().rpc("create_expense", {
       p_branch_id: branchId,
       p_payload: {
         category_id: payload?.category_id,
@@ -515,7 +533,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   }
 
   if (path === "/api/v1/suppliers") {
-    const { data, error } = await supabase.from("suppliers").insert({
+    const { data, error } = await getSupabase().from("suppliers").insert({
       organization_id: organizationId,
       branch_id: branchId,
       name: payload?.name,
@@ -528,7 +546,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
 
   if (path.match(/^\/api\/v1\/suppliers\/\d+\/pay-debt$/)) {
     const supplierId = Number(path.split("/")[4]);
-    const { data, error } = await supabase.rpc("pay_supplier_debt", {
+    const { data, error } = await getSupabase().rpc("pay_supplier_debt", {
       p_branch_id: branchId,
       p_payload: {
         supplier_id: supplierId,
@@ -542,7 +560,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   }
 
   if (path === "/api/v1/pos/customers") {
-    const { data, error } = await supabase.from("customers").insert({
+    const { data, error } = await getSupabase().from("customers").insert({
       organization_id: organizationId,
       branch_id: branchId,
       name: payload?.name,
@@ -553,19 +571,19 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   }
 
   if (path === "/api/v1/tables/areas") {
-    const { data, error } = await supabase.from("areas").insert({ organization_id: organizationId, branch_id: branchId, name: payload?.name }).select().single();
+    const { data, error } = await getSupabase().from("areas").insert({ organization_id: organizationId, branch_id: branchId, name: payload?.name }).select().single();
     if (error) toApiError(error);
     return asResponse(data);
   }
 
   if (path === "/api/v1/tables/tables") {
-    const { data, error } = await supabase.from("tables").insert({ organization_id: organizationId, branch_id: branchId, area_id: payload?.area_id, name: payload?.name }).select().single();
+    const { data, error } = await getSupabase().from("tables").insert({ organization_id: organizationId, branch_id: branchId, area_id: payload?.area_id, name: payload?.name }).select().single();
     if (error) toApiError(error);
     return asResponse(data);
   }
 
   if (path === "/api/v1/adjustments") {
-    const { data, error } = await supabase.from("inventory_adjustments").insert({
+    const { data, error } = await getSupabase().from("inventory_adjustments").insert({
       organization_id: organizationId,
       branch_id: branchId,
       ingredient_id: payload?.ingredient_id,
@@ -581,7 +599,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
 
   if (path.match(/^\/api\/v1\/adjustments\/\d+\/approve$/)) {
     const adjustmentId = Number(path.split("/")[4]);
-    const { data, error } = await supabase.rpc("approve_inventory_adjustment", {
+    const { data, error } = await getSupabase().rpc("approve_inventory_adjustment", {
       p_adjustment_id: adjustmentId,
       p_approved: true,
       p_note: payload?.note || null,
@@ -591,7 +609,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   }
 
   if (path === "/api/v1/marketing/campaigns") {
-    const { data, error } = await supabase.from("marketing_campaigns").insert({
+    const { data, error } = await getSupabase().from("marketing_campaigns").insert({
       organization_id: organizationId,
       branch_id: branchId,
       ...payload,
@@ -636,14 +654,14 @@ async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<
   if (productMatch) {
     const productId = Number(productMatch[1]);
     if (payload?.price !== undefined) {
-      const { data, error } = await supabase.rpc("request_price_change", {
+      const { data, error } = await getSupabase().rpc("request_price_change", {
         p_branch_id: branchId,
         p_payload: { product_id: productId, new_price: payload.price, reason: payload.reason || "Update price" },
       });
       if (error) toApiError(error);
       return asResponse(data);
     }
-    const { data, error } = await supabase.from("products").update(payload).eq("id", productId).select().single();
+    const { data, error } = await getSupabase().from("products").update(payload).eq("id", productId).select().single();
     if (error) toApiError(error);
     return asResponse(data);
   }
@@ -651,8 +669,8 @@ async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<
   const cancelMatch = path.match(/^\/api\/v1\/pos\/orders\/(\d+)\/cancel$/);
   if (cancelMatch) {
     const orderId = Number(cancelMatch[1]);
-    const { data: order } = await supabase.from("sales_orders").select("final_amount").eq("id", orderId).single();
-    const { data, error } = await supabase.rpc("refund_order", {
+    const { data: order } = await getSupabase().from("sales_orders").select("final_amount").eq("id", orderId).single();
+    const { data, error } = await getSupabase().rpc("refund_order", {
       p_branch_id: branchId,
       p_payload: { order_id: orderId, payment_id: null, amount: order?.final_amount || 0, reason: payload?.reason || "Cancel order" },
     });
@@ -662,7 +680,7 @@ async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<
 
   const userMatch = path.match(/^\/api\/v1\/auth\/users\/(.+)$/);
   if (userMatch) {
-    const { data, error } = await supabase.from("profiles").update(payload).eq("id", userMatch[1]).select().single();
+    const { data, error } = await getSupabase().from("profiles").update(payload).eq("id", userMatch[1]).select().single();
     if (error) toApiError(error);
     return asResponse(data);
   }
@@ -673,7 +691,7 @@ async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<
 async function del(path: string, _config?: ApiConfig): Promise<ApiResponse> {
   const userMatch = path.match(/^\/api\/v1\/auth\/users\/(.+)$/);
   if (userMatch) {
-    const { data, error } = await supabase.from("profiles").update({ is_active: false }).eq("id", userMatch[1]).select().single();
+    const { data, error } = await getSupabase().from("profiles").update({ is_active: false }).eq("id", userMatch[1]).select().single();
     if (error) toApiError(error);
     return asResponse(data);
   }
@@ -683,4 +701,3 @@ async function del(path: string, _config?: ApiConfig): Promise<ApiResponse> {
 const api = { get, post, patch, delete: del };
 
 export default api;
-export { supabase };
