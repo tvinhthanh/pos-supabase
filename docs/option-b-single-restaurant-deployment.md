@@ -17,9 +17,15 @@ Với 1 quán, vẫn giữ `organizations` và `branches` để sau này mở th
 2. Chạy `supabase/seed.sql` để tạo org/branch/subscription/default data.
 3. Tạo owner trong Supabase Auth.
 4. Tạo/cập nhật `profiles` và `user_assignments` cho owner bằng UUID Auth vừa tạo.
-5. Frontend login bằng Supabase Auth.
-6. Frontend lấy `profiles.branch_id` làm `activeBranchId`.
-7. Các thao tác tiền/kho gọi RPC, không insert nhiều bảng thủ công từ frontend.
+5. **Bật Custom Access Token hook** → schema `app`, function `custom_access_token_hook`.
+   Local đã bật sẵn ở `supabase/config.toml`; project remote phải bật tay ở
+   Dashboard → Authentication → Hooks. Bỏ qua bước này thì token không có
+   `app_metadata`, `app.current_role()` trả `staff` và `app.branch_ids()` rỗng →
+   owner đọc rỗng mọi bảng và mọi lệnh ghi bị RLS chặn.
+6. Frontend login bằng Supabase Auth. Token cũ cấp trước khi bật hook vẫn thiếu
+   claim — phải đăng xuất/đăng nhập lại (hoặc đợi refresh token) mới có quyền.
+7. Frontend lấy `profiles.branch_id` làm `activeBranchId`.
+8. Các thao tác tiền/kho gọi RPC, không insert nhiều bảng thủ công từ frontend.
 
 ## RPC frontend cần dùng
 

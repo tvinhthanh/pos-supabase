@@ -12,7 +12,7 @@ interface HeaderProps {
 
 export default function Header({ onMenuToggle }: HeaderProps) {
   const pathname = usePathname();
-  const [user, setUser] = useState<{ full_name: string; role: string } | null>(null);
+  const [user, setUser] = useState<{ full_name: string | null; role: string } | null>(null);
   const [hasNotifications, setHasNotifications] = useState(true);
 
   useEffect(() => {
@@ -30,16 +30,29 @@ export default function Header({ onMenuToggle }: HeaderProps) {
         return "POS Bán hàng";
       case "/inventory":
         return "Kho & Định lượng";
+      case "/inventory/adjustments":
+        return "Điều chỉnh kho";
       case "/expenses":
         return "Chi phí & Sổ quỹ";
       case "/suppliers":
         return "Công nợ & NCC";
       case "/reports":
         return "Báo cáo & Thuế";
+      case "/users":
+        return "Nhân viên";
+      case "/tables":
+        return "Khu vực & Bàn";
+      case "/shifts":
+        return "Lịch sử ca";
+      case "/marketing":
+        return "Marketing & Loyalty";
       default:
         return "Hệ thống";
     }
   };
+
+  // profiles.full_name cho phép null → không gọi thẳng .charAt(0)
+  const displayName = user?.full_name?.trim() || "Người dùng";
 
   return (
     <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-slate-900 bg-slate-950/80 px-4 md:px-6 backdrop-blur-md">
@@ -90,7 +103,7 @@ export default function Header({ onMenuToggle }: HeaderProps) {
         {user && (
           <div className="flex items-center space-x-3 pl-2 border-l border-slate-900">
             <div className="hidden text-right lg:block">
-              <span className="block text-xs font-semibold text-slate-200">{user.full_name}</span>
+              <span className="block text-xs font-semibold text-slate-200">{displayName}</span>
               <span className="block text-[10px] text-slate-500 capitalize">{user.role}</span>
             </div>
             
@@ -98,7 +111,7 @@ export default function Header({ onMenuToggle }: HeaderProps) {
               {user.role === "owner" ? (
                 <ShieldCheck className="absolute -bottom-1 -right-1 h-3.5 w-3.5 text-emerald-400 fill-slate-950" />
               ) : null}
-              {user.full_name.charAt(0)}
+              {displayName.charAt(0)}
             </div>
           </div>
         )}

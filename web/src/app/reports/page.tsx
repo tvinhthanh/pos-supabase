@@ -12,12 +12,17 @@ import {
 const ENABLE_REPORT_EXPORT = false;
 const ENABLE_AI_REPORT_TOOLS = false;
 
+// toISOString() đổi sang UTC nên ở múi giờ +07 sẽ lùi 1 ngày với mốc nửa đêm.
+// Ngày mặc định của bộ lọc phải là ngày địa phương.
+const toDateInput = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
 export default function Reports() {
   const queryClient = useQueryClient();
   const [startDate, setStartDate] = useState(
-    new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split("T")[0]
+    toDateInput(new Date(new Date().getFullYear(), new Date().getMonth(), 1))
   );
-  const [endDate, setEndDate] = useState(new Date().toISOString().split("T")[0]);
+  const [endDate, setEndDate] = useState(toDateInput(new Date()));
 
   // AI Task States
   const [forecastTaskId, setForecastTaskId] = useState<string | null>(null);

@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import api from "@/utils/api";
-import AdminLayout from "@/components/AdminLayout";
+import { paymentMethodLabel } from "@/utils/enums";
 import { History, Search, ArrowRight, DollarSign, Calendar, Eye, X } from "lucide-react";
 
 export default function ShiftsPage() {
@@ -28,8 +28,8 @@ export default function ShiftsPage() {
   });
 
   return (
-    <AdminLayout>
-      <div className="p-8 max-w-7xl mx-auto space-y-6">
+    <>
+      <div className="space-y-6">
         <div className="flex justify-between items-center">
           <div>
             <h1 className="text-3xl font-bold text-slate-100 flex items-center">
@@ -164,16 +164,16 @@ export default function ShiftsPage() {
                 <div className="grid grid-cols-3 gap-4 mb-6">
                   <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-center">
                     <p className="text-sm text-slate-400 mb-1">Hệ thống ghi nhận</p>
-                    <p className="text-xl font-bold text-indigo-400">{reconciliation.total_expected.toLocaleString('vi-VN')} đ</p>
+                    <p className="text-xl font-bold text-indigo-400">{Number(reconciliation.total_expected || 0).toLocaleString('vi-VN')} đ</p>
                   </div>
                   <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-center">
                     <p className="text-sm text-slate-400 mb-1">Thực tế kết ca</p>
-                    <p className="text-xl font-bold text-emerald-400">{reconciliation.total_actual.toLocaleString('vi-VN')} đ</p>
+                    <p className="text-xl font-bold text-emerald-400">{Number(reconciliation.total_actual || 0).toLocaleString('vi-VN')} đ</p>
                   </div>
                   <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-center">
                     <p className="text-sm text-slate-400 mb-1">Chênh lệch</p>
-                    <p className={`text-xl font-bold ${reconciliation.total_discrepancy >= 0 ? "text-emerald-500" : "text-rose-500"}`}>
-                      {reconciliation.total_discrepancy > 0 ? "+" : ""}{reconciliation.total_discrepancy.toLocaleString('vi-VN')} đ
+                    <p className={`text-xl font-bold ${Number(reconciliation.total_discrepancy || 0) >= 0 ? "text-emerald-500" : "text-rose-500"}`}>
+                      {Number(reconciliation.total_discrepancy) > 0 ? "+" : ""}{Number(reconciliation.total_discrepancy || 0).toLocaleString('vi-VN')} đ
                     </p>
                   </div>
                 </div>
@@ -190,13 +190,22 @@ export default function ShiftsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800">
-                      {reconciliation.details.map((d: any, idx: number) => (
+                      {(reconciliation.details || []).map((d: any, idx: number) => (
                         <tr key={idx} className="text-slate-300">
-                          <td className="px-4 py-3 font-medium capitalize">{d.method}</td>
-                          <td className="px-4 py-3 text-right">{d.expected_amount.toLocaleString('vi-VN')}</td>
-                          <td className="px-4 py-3 text-right">{d.actual_amount.toLocaleString('vi-VN')}</td>
-                          <td className={`px-4 py-3 text-right font-bold ${d.discrepancy >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                            {d.discrepancy > 0 ? "+" : ""}{d.discrepancy.toLocaleString('vi-VN')}
+                          <td className="px-4 py-3 font-medium">
+                            {paymentMethodLabel(d.method)}
+                            {!d.counted && (
+                              <span className="ml-2 text-[10px] text-slate-500 font-normal">(không đếm được)</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">{Number(d.expected_amount || 0).toLocaleString('vi-VN')}</td>
+                          <td className="px-4 py-3 text-right">
+                            {d.counted ? Number(d.actual_amount || 0).toLocaleString('vi-VN') : "—"}
+                          </td>
+                          <td className={`px-4 py-3 text-right font-bold ${Number(d.discrepancy || 0) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                            {d.counted
+                              ? `${Number(d.discrepancy) > 0 ? "+" : ""}${Number(d.discrepancy || 0).toLocaleString('vi-VN')}`
+                              : "—"}
                           </td>
                         </tr>
                       ))}
@@ -210,7 +219,6 @@ export default function ShiftsPage() {
           </div>
         </div>
       )}
-
-    </AdminLayout>
+    </>
   );
 }

@@ -18,11 +18,11 @@ chi phí → hoàn tiền → đóng ca.
 
 Không có 3 RPC này thì luồng "quán ngồi tại chỗ" chưa dùng được.
 
-| # | Việc | Nguồn nghiệp vụ |
-|---|---|---|
-| 1.1 | RPC `add_items_to_order` — gọi thêm món vào đơn `draft`, chỉ kiểm/trừ kho **phần chênh lệch** | `crud/business.py:606` |
-| 1.2 | RPC `checkout_draft_order` — thanh toán đơn nháp: khóa ca, `payments`, sổ quỹ, loyalty, thống kê ca | `crud/business.py:690` |
-| 1.3 | RPC `create_cashbook_entry` — thu/chi thủ công, chỉ `owner` | `api/cashbook.py:595` |
+| # | Việc | Nguồn nghiệp vụ | Trạng thái |
+|---|---|---|---|
+| 1.1 | RPC `add_items_to_order` — gọi thêm món vào đơn `draft`, chỉ kiểm/trừ kho **phần chênh lệch** | `crud/business.py:606` | còn thiếu |
+| 1.2 | RPC `checkout_draft_order` — thanh toán đơn nháp: khóa ca, `payments`, sổ quỹ, loyalty, thống kê ca | `crud/business.py:690` | ✅ `complete_draft_order` |
+| 1.3 | RPC `create_cashbook_entry` — thu/chi thủ công, chỉ `owner` | `api/cashbook.py:595` | ✅ `20260818000100` |
 
 > ⚠️ `checkout_draft_order` của bản cũ **bỏ sót voucher và điểm thưởng**
 > (chỉ cộng điểm, không áp giảm giá). Bản mới phải dùng `final_amount` đã chốt
@@ -46,12 +46,19 @@ ngưỡng duyệt. Đây là trọng tâm chống gian lận của hệ thống.
 
 ## Giai đoạn 3 — Báo cáo
 
-| # | Việc |
-|---|---|
-| 3.1 | RPC `get_financial_report(branch, from, to)` — revenue / cogs / gross_profit / opex / net_profit / `estimated_tax = revenue × 3%` + phân bổ chi phí theo nhóm |
-| 3.2 | View `v_shift_reconciliation` — đối chiếu kết ca theo `payments.method` (bản cũ mock, xem #14) |
-| 3.3 | Edge Function `export-report` — Excel 5 sheet |
-| 3.4 | RPC `forecast_revenue` — hồi quy tuyến tính + hệ số ngày trong tuần, thuần SQL |
+| # | Việc | Trạng thái |
+|---|---|---|
+| 3.1 | RPC `get_financial_report(branch, from, to)` — revenue / cogs / gross_profit / opex / net_profit / `estimated_tax` + phân bổ chi phí theo nhóm | ✅ `20260818000100` |
+| 3.2 | RPC `get_shift_reconciliation(shift_id)` — đối chiếu kết ca theo phương thức thanh toán (bản cũ mock, xem #14). `close_shift` cũng đổi sang chỉ tính dòng tiền **mặt** cho `expected_balance` | ✅ `20260818000100` |
+| 3.3 | Edge Function `export-report` — Excel 5 sheet | còn thiếu |
+| 3.4 | RPC `forecast_revenue` — hồi quy tuyến tính + hệ số ngày trong tuần, thuần SQL | còn thiếu |
+
+> ⚠️ **Thuế khoán cần chốt lại**: `get_financial_report` đang tính
+> `estimated_tax = 1.5% doanh thu thuần` (1% GTGT + 0,5% TNCN — nhóm *phân phối,
+> cung cấp hàng hóa*), khớp với chú thích trên màn hình Báo cáo. Nhưng
+> `05-van-de-phat-hien.md` #26 ghi **3%**. TT 40/2021/TT-BTC xếp *dịch vụ ăn
+> uống* vào nhóm 3% GTGT + 1,5% TNCN = **4,5%**. Ba con số đang không khớp nhau —
+> chủ quán/kế toán phải chốt tỷ lệ đúng trước khi dùng số này để kê khai.
 
 ---
 
@@ -78,13 +85,29 @@ Dựng lại theo màn hình của `cms-pos/frontend` (không copy code — xem 
 Schema đã sẵn sàng, chỉ thiếu phần cần Admin API / secret:
 
 - Edge Function `self-signup` (org → branch → owner → trial 14 ngày)
-- Edge Function `admin-create-user` (kiểm `max_users`, quy tắc tên `<owner>staff*`)
+- ✅ Edge Function `manage-branch-user` — tạo tài khoản nhân viên + đổi mật khẩu
+  + khóa tài khoản, có kiểm `max_users` (`supabase/functions/manage-branch-user`)
 - Edge Function tạo chi nhánh kèm owner (kiểm `max_branches`)
 - RPC `purchase_plan` — ghi `plan_purchases` + gia hạn `subscriptions`
 - RPC `get_system_stats`, `get_saas_metrics`
-- RPC `recalculate_customer_tiers`
+- ✅ RPC `recalculate_customer_tiers` (`20260818000100`)
 - Edge Function `ocr-invoice`
 - Storage policy nâng theo path `org/branch` (hiện `0800` mở cho mọi `authenticated`)
+
+---
+
+## Màn hình chủ quán — RPC bổ sung (`20260818000100_owner_console_rpc.sql`)
+
+| RPC | Thay cho |
+|---|---|
+| `create_cashbook_entry` | Adapter web route phiếu **Thu** sang `create_expense` → quỹ bị trừ thay vì cộng |
+| `get_financial_report` | Tính tay ở client với `cogs = 0` và bỏ qua bộ lọc ngày |
+| `get_shift_reconciliation` | Trả cứng `{0,0,0}`; màn hình "Chi tiết" ca crash vì thiếu `total_expected` |
+| `create_ingredient` | Insert thẳng `ingredients`, nuốt mất tồn kho đầu kỳ và không ghi `stock_movements` |
+| `set_product_recipe` | `PATCH products {recipe:[...]}` — `products` không có cột `recipe` |
+| `recalculate_customer_tiers` | Nút ở màn hình Marketing luôn trả 501 |
+| `get_branch_payroll` | Tab "Tính lương" trả mảng rỗng cố định |
+| `pay_salary` | Nút "Chi lương" luôn trả 501 |
 
 ---
 

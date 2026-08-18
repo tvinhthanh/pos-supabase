@@ -74,6 +74,26 @@ function toApiError(error: any): never {
   throw wrapped;
 }
 
+// Edge Function trả lỗi qua body {detail}. supabase-js gói nó trong
+// FunctionsHttpError.context nên phải bóc ra, nếu không người dùng chỉ thấy
+// "Edge Function returned a non-2xx status code".
+async function invokeFunction(name: string, body: Record<string, unknown>): Promise<{ data: any; error: any }> {
+  const { data, error } = await getSupabase().functions.invoke(name, { body });
+  if (!error) return { data, error: null };
+
+  let detail = error.message || "Edge Function request failed";
+  const context = (error as any).context;
+  if (context && typeof context.json === "function") {
+    try {
+      const parsed = await context.json();
+      if (parsed?.detail) detail = parsed.detail;
+    } catch {
+      // giữ nguyên message gốc
+    }
+  }
+  return { data: null, error: { message: detail } };
+}
+
 function unsupportedFeature(feature: string): never {
   const error: any = new Error(`${feature} is not implemented in the Supabase adapter.`);
   error.response = { data: { detail: error.message }, status: 501 };
@@ -119,37 +139,39 @@ async function getCashBalance(branchId: number) {
   return { balance: Number(data?.balance || 0) };
 }
 
-async function getFinancialReport(branchId: number) {
-  const { data: orders, error: ordersError } = await supabase
-    .from("sales_orders")
-    .select("final_amount,status,date")
-    .eq("branch_id", branchId);
-  if (ordersError) toApiError(ordersError);
+// Ngày trong query string là ngày địa phương (YYYY-MM-DD). Khoảng lọc phải phủ
+// trọn ngày kết thúc, nếu không đơn bán buổi chiều sẽ rơi ra ngoài báo cáo.
+function toRangeStart(value: string | null): string | null {
+  return value ? new Date(`${value}T00:00:00`).toISOString() : null;
+}
 
-  const { data: expenses, error: expensesError } = await supabase
-    .from("expenses")
-    .select("amount,date")
-    .eq("branch_id", branchId);
-  if (expensesError) toApiError(expensesError);
+function toRangeEnd(value: string | null): string | null {
+  return value ? new Date(`${value}T23:59:59.999`).toISOString() : null;
+}
 
-  const revenue = (orders || [])
-    .filter((order: any) => ["completed", "partially_refunded"].includes(order.status))
-    .reduce((sum: number, order: any) => sum + Number(order.final_amount || 0), 0);
-  const totalExpenses = (expenses || []).reduce((sum: number, expense: any) => sum + Number(expense.amount || 0), 0);
-  const cogs = 0;
-  const grossProfit = revenue - cogs;
+async function getFinancialReport(branchId: number, from: string | null, to: string | null) {
+  const { data, error } = await getSupabase().rpc("get_financial_report", {
+    p_branch_id: branchId,
+    p_from: from,
+    p_to: to,
+  });
+  if (error) toApiError(error);
+
+  const revenue = Number(data?.revenue || 0);
+  const ordersCount = Number(data?.orders_count || 0);
 
   return {
+    ...data,
     revenue,
-    cogs,
-    gross_profit: grossProfit,
-    orders_count: orders?.length || 0,
-    estimated_tax: Math.round(revenue * 0.015),
+    cogs: Number(data?.cogs || 0),
+    gross_profit: Number(data?.gross_profit || 0),
+    orders_count: ordersCount,
+    estimated_tax: Number(data?.estimated_tax || 0),
     total_revenue: revenue,
-    total_expenses: totalExpenses,
-    net_profit: grossProfit - totalExpenses,
-    total_orders: orders?.length || 0,
-    average_order_value: orders?.length ? Math.round(revenue / orders.length) : 0,
+    total_expenses: Number(data?.total_expenses || 0),
+    net_profit: Number(data?.net_profit || 0),
+    total_orders: ordersCount,
+    average_order_value: Number(data?.average_order_value || 0),
   };
 }
 
@@ -163,9 +185,32 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
   const { branchId, organizationId } = await activeContext();
 
   if (path === "/api/v1/pos/products") {
-    const { data, error } = await getSupabase().from("products").select("*").eq("branch_id", branchId).eq("is_active", true).order("name");
+    const { data, error } = await getSupabase()
+      .from("products")
+      .select("*, product_recipes(id, ingredient_id, quantity, ingredients(name, unit, cost_price))")
+      .eq("branch_id", branchId)
+      .eq("is_active", true)
+      .order("name");
     if (error) toApiError(error);
-    return asResponse(data || []);
+    // Màn hình Kho cần recipe + giá vốn; bảng products không có 2 trường này nên
+    // phải dựng từ product_recipes.
+    return asResponse((data || []).map((product: any) => {
+      const recipe = (product.product_recipes || []).map((row: any) => ({
+        id: row.id,
+        ingredient_id: row.ingredient_id,
+        quantity: Number(row.quantity || 0),
+        ingredient_name: row.ingredients?.name || "Nguyên liệu",
+        ingredient_unit: row.ingredients?.unit || "",
+        ingredient_cost_price: Number(row.ingredients?.cost_price || 0),
+      }));
+      return {
+        ...product,
+        recipe,
+        cost_price: Math.round(
+          recipe.reduce((sum: number, row: any) => sum + row.quantity * row.ingredient_cost_price, 0)
+        ),
+      };
+    }));
   }
 
   if (path === "/api/v1/inventory/ingredients") {
@@ -301,12 +346,21 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     return asResponse(data);
   }
 
-  if (path.startsWith("/api/v1/shifts/") && path.endsWith("/reconciliation")) {
-    return asResponse({ expected_balance: 0, actual_balance: 0, difference: 0 });
+  const reconciliationMatch = path.match(/^\/api\/v1\/shifts\/(\d+)\/reconciliation$/);
+  if (reconciliationMatch) {
+    const { data, error } = await getSupabase().rpc("get_shift_reconciliation", {
+      p_shift_id: Number(reconciliationMatch[1]),
+    });
+    if (error) toApiError(error);
+    return asResponse(data);
   }
 
   if (path === "/api/v1/reports/financial") {
-    return asResponse(await getFinancialReport(branchId));
+    return asResponse(await getFinancialReport(
+      branchId,
+      toRangeStart(query.get("start_date")),
+      toRangeEnd(query.get("end_date")),
+    ));
   }
 
   if (path === "/api/v1/adjustments") {
@@ -332,7 +386,21 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
   }
 
   if (path === "/api/v1/auth/users/payroll") {
-    return asResponse([]);
+    const { data, error } = await getSupabase().rpc("get_branch_payroll", {
+      p_branch_id: branchId,
+      p_from: toRangeStart(query.get("start_date")),
+      p_to: toRangeEnd(query.get("end_date")),
+    });
+    if (error) toApiError(error);
+    return asResponse((data || []).map((row: any) => ({
+      ...row,
+      username: normalizeVietnameseText(row.username),
+      full_name: normalizeVietnameseText(row.full_name),
+      hourly_rate: Number(row.hourly_rate || 0),
+      total_shifts: Number(row.total_shifts || 0),
+      total_hours: Number(row.total_hours || 0),
+      total_salary: Number(row.total_salary || 0),
+    })));
   }
 
   if (path === "/api/v1/auth/super/organizations" || path === "/api/v1/auth/super/stores") {
@@ -485,14 +553,18 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   }
 
   if (path === "/api/v1/inventory/ingredients") {
-    const { data, error } = await getSupabase().from("ingredients").insert({
-      organization_id: organizationId,
-      branch_id: branchId,
-      name: payload?.name,
-      unit: payload?.unit,
-      min_stock: payload?.min_stock || 0,
-      cost_price: payload?.cost_price || 0,
-    }).select().single();
+    // Qua RPC để tồn kho đầu kỳ được ghi kèm phiếu điều chỉnh + stock_movements,
+    // thay vì set thẳng cột cache ingredients.stock.
+    const { data, error } = await getSupabase().rpc("create_ingredient", {
+      p_branch_id: branchId,
+      p_payload: {
+        name: payload?.name,
+        unit: payload?.unit,
+        min_stock: payload?.min_stock || 0,
+        cost_price: payload?.cost_price || 0,
+        opening_stock: payload?.stock || 0,
+      },
+    });
     if (error) toApiError(error);
     return asResponse(data);
   }
@@ -527,13 +599,18 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   }
 
   if (path === "/api/v1/cashbook") {
-    return post("/api/v1/expenses", {
-      category_id: payload?.category_id || (await get("/api/v1/expenses/categories")).data?.[0]?.id,
-      sub_category: payload?.category || "manual",
-      amount: payload?.amount,
-      payment_method: payload?.payment_method || "cash",
-      description: payload?.description,
+    const { data, error } = await getSupabase().rpc("create_cashbook_entry", {
+      p_branch_id: branchId,
+      p_payload: {
+        type: payload?.type === "chi" ? "chi" : "thu",
+        category: payload?.category || "Khác",
+        amount: payload?.amount,
+        payment_method: payload?.payment_method || "cash",
+        description: payload?.description || null,
+      },
     });
+    if (error) toApiError(error);
+    return asResponse(data);
   }
 
   if (path === "/api/v1/suppliers") {
@@ -622,11 +699,44 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
     return asResponse(data);
   }
 
-  if (path === "/api/v1/marketing/customers/recalculate-tiers") unsupportedFeature("Customer tier recalculation");
+  if (path === "/api/v1/auth/register") {
+    const { data, error } = await invokeFunction("manage-branch-user", {
+      action: "create",
+      branch_id: branchId,
+      username: payload?.username,
+      password: payload?.password,
+      full_name: payload?.full_name || null,
+      role: payload?.role || "staff",
+      hourly_rate: payload?.hourly_rate ?? 20000,
+    });
+    if (error) toApiError(error);
+    return asResponse(data);
+  }
+
+  const paySalaryMatch = path.match(/^\/api\/v1\/auth\/users\/([^/]+)\/pay-salary$/);
+  if (paySalaryMatch) {
+    const { data, error } = await getSupabase().rpc("pay_salary", {
+      p_branch_id: branchId,
+      p_payload: {
+        user_id: decodeURIComponent(paySalaryMatch[1]),
+        amount: payload?.amount,
+        payment_method: payload?.payment_method || "cash",
+        notes: payload?.notes || null,
+      },
+    });
+    if (error) toApiError(error);
+    return asResponse(data);
+  }
+
+  if (path === "/api/v1/marketing/customers/recalculate-tiers") {
+    const { data, error } = await getSupabase().rpc("recalculate_customer_tiers", {
+      p_branch_id: branchId,
+    });
+    if (error) toApiError(error);
+    return asResponse(data);
+  }
   if (path === "/api/v1/ai/forecast") unsupportedFeature("AI revenue forecast");
   if (path === "/api/v1/ai/ocr") unsupportedFeature("AI invoice OCR");
-  if (path === "/api/v1/auth/register") unsupportedFeature("User registration");
-  if (path.match(/^\/api\/v1\/auth\/users\/[^/]+\/pay-salary$/)) unsupportedFeature("Payroll payment");
   if (path === "/api/v1/saas/signup") unsupportedFeature("SaaS self signup");
   if (path === "/api/v1/auth/super/stores") unsupportedFeature("Superadmin store creation");
 
@@ -657,6 +767,17 @@ async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<
   const productMatch = path.match(/^\/api\/v1\/pos\/products\/(\d+)$/);
   if (productMatch) {
     const productId = Number(productMatch[1]);
+    if (payload?.recipe !== undefined) {
+      const { data, error } = await getSupabase().rpc("set_product_recipe", {
+        p_product_id: productId,
+        p_items: (payload.recipe || []).map((item: any) => ({
+          ingredient_id: item.ingredient_id,
+          quantity: item.quantity,
+        })),
+      });
+      if (error) toApiError(error);
+      return asResponse(data);
+    }
     if (payload?.price !== undefined) {
       const { data, error } = await getSupabase().rpc("request_price_change", {
         p_branch_id: branchId,
@@ -684,7 +805,17 @@ async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<
 
   const userMatch = path.match(/^\/api\/v1\/auth\/users\/(.+)$/);
   if (userMatch) {
-    const { data, error } = await getSupabase().from("profiles").update(payload).eq("id", userMatch[1]).select().single();
+    // Đổi mật khẩu / vai trò phải qua Admin API — profiles không có cột password
+    // và user_assignments cũng phải khớp theo.
+    const { data, error } = await invokeFunction("manage-branch-user", {
+      action: "update",
+      user_id: decodeURIComponent(userMatch[1]),
+      password: payload?.password,
+      full_name: payload?.full_name,
+      role: payload?.role,
+      hourly_rate: payload?.hourly_rate,
+      is_active: payload?.is_active,
+    });
     if (error) toApiError(error);
     return asResponse(data);
   }
@@ -695,7 +826,13 @@ async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<
 async function del(path: string, _config?: ApiConfig): Promise<ApiResponse> {
   const userMatch = path.match(/^\/api\/v1\/auth\/users\/(.+)$/);
   if (userMatch) {
-    const { data, error } = await getSupabase().from("profiles").update({ is_active: false }).eq("id", userMatch[1]).select().single();
+    // Khóa tài khoản (soft delete) — không xóa auth user để lịch sử ca/đơn còn
+    // truy ngược được về người thao tác.
+    const { data, error } = await invokeFunction("manage-branch-user", {
+      action: "update",
+      user_id: decodeURIComponent(userMatch[1]),
+      is_active: false,
+    });
     if (error) toApiError(error);
     return asResponse(data);
   }

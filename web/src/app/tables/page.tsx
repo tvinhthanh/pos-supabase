@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/utils/api";
-import AdminLayout from "@/components/AdminLayout";
 import { Map, Plus, SquareSquare, Grid, MoreVertical } from "lucide-react";
 
 export default function TablesPage() {
@@ -52,8 +51,7 @@ export default function TablesPage() {
   });
 
   return (
-    <AdminLayout>
-      <div className="p-8 max-w-7xl mx-auto space-y-8">
+    <div className="space-y-8">
         <div className="flex justify-between items-center">
           <div>
             <h1 className="text-3xl font-bold text-slate-100 flex items-center">
@@ -171,6 +169,5 @@ export default function TablesPage() {
           </div>
         </div>
       </div>
-    </AdminLayout>
   );
 }

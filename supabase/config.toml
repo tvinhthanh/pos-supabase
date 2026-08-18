@@ -264,9 +264,14 @@ max_frequency = "5s"
 # uri = "pg-functions://postgres/auth/before-user-created-hook"
 
 # This hook runs before a token is issued and allows you to add additional claims based on the authentication method used.
-# [auth.hook.custom_access_token]
-# enabled = true
-# uri = "pg-functions://<database>/<schema>/<hook_name>"
+# BẮT BUỘC: RLS và mọi RPC đọc role/organization_id/branch_ids từ claim app_metadata
+# (xem app.current_role, app.branch_ids ở migration 0300). Không bật hook thì owner bị
+# coi là 'staff' với danh sách chi nhánh rỗng → đọc rỗng và mọi ghi bị RLS chặn.
+# Trên project remote phải bật tay: Dashboard → Authentication → Hooks →
+# Customize Access Token (JWT) → chọn schema `app`, function `custom_access_token_hook`.
+[auth.hook.custom_access_token]
+enabled = true
+uri = "pg-functions://postgres/app/custom_access_token_hook"
 
 # Configure one of the supported SMS providers: `twilio`, `twilio_verify`, `messagebird`, `textlocal`, `vonage`.
 [auth.sms.twilio]
@@ -367,6 +372,14 @@ deno_version = 2
 
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
+
+# Tạo tài khoản nhân viên / đổi mật khẩu — cần Admin API nên phải chạy ở Edge
+# Function, không đưa service_role key vào web container.
+# verify_jwt = true: gateway chặn request không có access token hợp lệ; hàm vẫn
+# tự kiểm role owner/superadmin theo profiles trong DB.
+[functions.manage-branch-user]
+enabled = true
+verify_jwt = true
 
 [analytics]
 enabled = true

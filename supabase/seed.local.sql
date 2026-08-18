@@ -121,11 +121,11 @@ begin
   insert into public.expense_categories (
     organization_id, branch_id, code, name, sub_categories
   ) values
-    (v_org_id, v_branch_id, 'ingredients', 'Nguyen lieu', array['Nhap bo sung', 'Van chuyen']),
-    (v_org_id, v_branch_id, 'operations', 'Van hanh', array['Dien', 'Nuoc', 'Internet', 'Thue mat bang']),
-    (v_org_id, v_branch_id, 'payroll', 'Nhan su', array['Luong', 'Thuong', 'Phu cap']),
-    (v_org_id, v_branch_id, 'marketing', 'Marketing', array['Quang cao', 'Khuyen mai']),
-    (v_org_id, v_branch_id, 'others', 'Khac', array['Khac'])
+    (v_org_id, v_branch_id, 'ingredients', 'Nguyên vật liệu', array['Nhập hàng', 'Vận chuyển']),
+    (v_org_id, v_branch_id, 'operations', 'Vận hành', array['Điện', 'Nước', 'Internet', 'Mặt bằng']),
+    (v_org_id, v_branch_id, 'payroll', 'Lương nhân viên', array['Lương', 'Thưởng', 'Phụ cấp']),
+    (v_org_id, v_branch_id, 'marketing', 'Marketing', array['Quảng cáo', 'Khuyến mãi']),
+    (v_org_id, v_branch_id, 'others', 'Khác', array['Khác'])
   on conflict (branch_id, code) do update set
     name = excluded.name,
     sub_categories = excluded.sub_categories;

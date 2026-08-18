@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/utils/api";
-import AdminLayout from "@/components/AdminLayout";
 import { Scale, Plus, CheckCircle, XCircle, AlertCircle } from "lucide-react";
 
 export default function AdjustmentsPage() {
@@ -68,8 +67,7 @@ export default function AdjustmentsPage() {
   };
 
   return (
-    <AdminLayout>
-      <div className="p-8 max-w-7xl mx-auto space-y-6">
+    <div className="space-y-6">
         <div className="flex justify-between items-center mb-6">
           <div>
             <h1 className="text-3xl font-bold text-slate-100 flex items-center">
@@ -218,6 +216,5 @@ export default function AdjustmentsPage() {
           </div>
         </div>
       </div>
-    </AdminLayout>
   );
 }

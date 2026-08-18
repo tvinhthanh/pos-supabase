@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/utils/api";
-import AdminLayout from "@/components/AdminLayout";
 import { Megaphone, Plus, Percent, Users, Calendar, Target, RefreshCw } from "lucide-react";
 
 export default function MarketingPage() {
@@ -50,7 +49,11 @@ export default function MarketingPage() {
       return res.data;
     },
     onSuccess: (data) => {
-      alert(data.message);
+      queryClient.invalidateQueries({ queryKey: ["customers"] });
+      alert(data?.message || "Đã cập nhật hạng khách hàng.");
+    },
+    onError: (err: any) => {
+      alert(err.response?.data?.detail || "Không cập nhật được hạng khách hàng.");
     }
   });
 
@@ -60,8 +63,7 @@ export default function MarketingPage() {
   };
 
   return (
-    <AdminLayout>
-      <div className="p-8 max-w-7xl mx-auto space-y-6">
+    <div className="space-y-6">
         <div className="flex justify-between items-center mb-6">
           <div>
             <h1 className="text-3xl font-bold text-slate-100 flex items-center">
@@ -224,6 +226,5 @@ export default function MarketingPage() {
           </div>
         </div>
       </div>
-    </AdminLayout>
   );
 }
