@@ -1,86 +1,88 @@
-# cms-pos-supabase
+# pos-supabase
 
-POS + kế toán rút gọn cho quán ăn vặt / trà sữa, chạy **thuần Supabase**.
+The [cms-pos](https://github.com/tvinhthanh/cms-pos) product, rebuilt with no
+self-managed backend at all.
 
-Bản chuyển đổi từ [`C:\source\cms-pos`](../cms-pos) (FastAPI + Celery + Redis +
-Next.js). Toàn bộ nghiệp vụ được giữ nguyên; **code cũ không bị đụng tới**.
+Same business: point-of-sale and simplified accounting for small Vietnamese F&B
+shops. Same seven anti-fraud invariants. Entirely different answer to the
+question of *where those invariants live*.
 
-```
-Next.js (web/) ──┬── supabase.auth        đăng nhập
-                 ├── .from()              đọc & CRUD danh mục   (RLS bảo vệ)
-                 ├── .rpc()               nghiệp vụ tiền/kho    (1 transaction)
-                 ├── .channel()           realtime báo bếp
-                 └── functions.invoke()   việc cần secret / file
-```
+## Why rebuild something that worked
 
----
+The original runs FastAPI with 16 routers, Celery workers, a Redis broker and a
+WebSocket layer — four processes to keep alive so that a bubble tea shop can ring
+up an order. The invariants that protect the cash ledger lived in Python service
+code, which means they held only as long as every future endpoint remembered to
+call the right function.
 
-## Tài liệu
+This version moves them into the database, where they cannot be forgotten.
 
-Đọc theo thứ tự:
+## What replaced what
 
-| | Nội dung |
+| Original | Here | Consequence |
+|---|---|---|
+| FastAPI, 16 routers, ~6,900 lines of Python | PostgREST for reads and CRUD, **11 RPCs** for anything touching money or stock | No backend process to deploy, patch or scale |
+| Authorization in route guards | **Row-level security** | A new query cannot accidentally bypass a permission check |
+| Service-layer validation | Triggers and CHECK constraints | Invariants hold against *any* writer, including the SQL editor |
+| WebSocket + Redis pub/sub (`api/ws.py`) | **Supabase Realtime** | One less broker, one less connection to keep alive |
+| Celery + Redis + worker container | `domain_events` table + `pg_cron` + **Edge Functions** | Background work becomes an inspectable table, not an opaque queue |
+
+## The invariants, enforced by the database
+
+Each of these was application code in the original and is now structural:
+
+- **Order lines are immutable once written.** The
+  `order_items_snapshot_immutable` trigger locks four snapshot columns — product
+  name, unit price, cost — so changing a recipe or a supplier price next month
+  cannot rewrite last month's profit.
+- **The cashbook is append-only.** `cashbook_append_only` blocks `UPDATE` and
+  `DELETE`; `cashbook_balance_math` is a CHECK enforcing
+  `balance_before + amount = balance`. The ledger cannot drift.
+- **Stock movements are the truth.** `stock_movements_append_only` plus
+  `guard_ingredient_stock` mean `ingredients.stock` is a cache that only RPCs
+  may refresh. A frontend writing to it directly is rejected by the database.
+- **Ledger writes require a flag.** RPCs run `SECURITY DEFINER` and set
+  `app.ledger_write`; the triggers check for it. Even `service_role` cannot
+  quietly edit the books — the migration explicitly revokes raw privileges on
+  the ledger tables.
+- **Branch scoping comes from the JWT.** `app.branch_ids()` reads assignments
+  into RLS policies, so a user simply cannot see another branch's rows.
+
+## Money and stock in one transaction
+
+The 11 RPCs exist because a sale is never a single write: it decrements
+ingredients by recipe quantity, writes stock movements, appends a cashbook entry,
+snapshots the order lines and emits a domain event. Doing that from a client over
+five round trips means a crash in the middle leaves the books wrong. One RPC call
+means the database either does all of it or none of it.
+
+## Documentation
+
+The migration is documented, in order:
+
+| | |
 |---|---|
-| [01-nghiep-vu.md](docs/01-nghiep-vu.md) | **Đặc tả nghiệp vụ** trích từ code cũ — nguồn sự thật |
-| [02-kien-truc.md](docs/02-kien-truc.md) | FastAPI/Celery/WebSocket → Supabase thay thế thế nào |
-| [03-api-mapping.md](docs/03-api-mapping.md) | Ánh xạ từng endpoint, kèm trạng thái xong/thiếu |
-| [04-ke-hoach.md](docs/04-ke-hoach.md) | Việc còn lại, chia giai đoạn |
-| [05-van-de-phat-hien.md](docs/05-van-de-phat-hien.md) | 26 vấn đề trong code cũ + quyết định giữ/sửa |
-| [06-production-go-live-checklist.md](docs/06-production-go-live-checklist.md) | Checklist production env/Auth/DB/Storage/deploy |
-| [option-b-single-restaurant-deployment.md](docs/option-b-single-restaurant-deployment.md) | Hướng dẫn triển khai 1 quán + ví dụ gọi RPC |
-| [frontend-new-build.md](docs/frontend-new-build.md) | Quy ước frontend mới |
+| [01-nghiep-vu.md](docs/01-nghiep-vu.md) | Business rules extracted from the original code — the source of truth |
+| [02-kien-truc.md](docs/02-kien-truc.md) | What each FastAPI/Celery/WebSocket piece became |
+| [03-api-mapping.md](docs/03-api-mapping.md) | Endpoint-by-endpoint mapping with completion status |
+| [04-ke-hoach.md](docs/04-ke-hoach.md) | Remaining work, staged |
+| [05-van-de-phat-hien.md](docs/05-van-de-phat-hien.md) | **26 defects found in the original, with the keep-or-fix decision for each** |
+| [06-production-go-live-checklist.md](docs/06-production-go-live-checklist.md) | Production env, auth, DB, storage, deploy |
 
----
+Document 05 is the one worth reading. Rewriting a system is the only review that
+forces you to justify every decision the first version made, and writing the
+findings down instead of quietly patching them is the difference between a
+rewrite and a redo.
 
-## Cấu trúc
+## Stack
 
-```
-supabase/migrations/
-  ...0100_extensions_enums.sql   18 enum type
-  ...0200_schema.sql             35 bảng + trigger bất biến append-only
-  ...0300_auth_helpers.sql       JWT hook, helper phân quyền, gác thuê bao
-  ...0400_rls.sql                RLS toàn bộ bảng + trigger khóa cột dẫn xuất
-  ...0500_rpc_pos.sql            create_sales_order + helper sổ quỹ/giá vốn
-  ...0600_rpc_operations.sql     ca, nhập kho, chi phí, hoàn tiền, điều chỉnh
-  ...0700_rpc_full_operations.sql trả nợ NCC, đổi giá, hủy món
-  ...0800_storage.sql            bucket ảnh món & ảnh đối chứng
-supabase/functions/process-domain-events/   worker thay Celery
-supabase/tests/                             pgTAP
-supabase/seed.sql                           dữ liệu khởi tạo
-web/                                        Next.js (App Router)
-```
+Supabase — PostgreSQL, PostgREST, RLS, RPC, Realtime, Edge Functions (Deno),
+`pg_cron`, Storage · Next.js · TypeScript
 
----
-
-## Bắt đầu
+## Running it
 
 ```bash
-supabase start          # port local 55321/55322/55323
-supabase db reset       # chạy migrations + production-safe seed
-supabase test db        # pgTAP
-
-cd web && npm install && npm run dev
+supabase start
+supabase db reset          # applies migrations in supabase/migrations
+cd web && npm install && cp .env.example .env.local && npm run dev
 ```
-
-Sau `db reset`: tạo owner trong Supabase Auth rồi tạo/cập nhật `profiles` và
-`user_assignments` cho owner đó. `supabase/seed.sql` không tạo user hay mật khẩu
-mặc định. Nếu cần dữ liệu demo local, chạy thêm `supabase/seed.local.sql` trên DB
-local, không chạy file này ở production. Chi tiết ở
-[option-b-single-restaurant-deployment.md](docs/option-b-single-restaurant-deployment.md).
-
----
-
-## Quy tắc bất di bất dịch
-
-Bốn cột dưới đây là **cache dẫn xuất**, chỉ RPC được sửa — frontend sửa trực tiếp
-sẽ bị trigger chặn:
-
-`ingredients.stock` · `ingredients.cost_price` · `customers.points` /
-`total_spent` · `suppliers.total_debt` · `products.price`
-
-Sáu bảng dưới đây là **sổ cái append-only**, cấm UPDATE/DELETE ở tầng DB:
-
-`cashbook` · `stock_movements` · `refunds` · `audit_logs` ·
-`product_price_history` · `ingredient_cost_history`
-
-Lý do đầy đủ: [01-nghiep-vu.md §2](docs/01-nghiep-vu.md).
