@@ -5,8 +5,10 @@ const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 const INTERNAL_EMAIL_DOMAIN = process.env.NEXT_PUBLIC_INTERNAL_EMAIL_DOMAIN || "pos.local";
 const LOGIN_EMAIL_ALIASES: Record<string, string> = {
+  admin: process.env.NEXT_PUBLIC_ADMIN_EMAIL || process.env.NEXT_PUBLIC_SUPERADMIN_EMAIL || "superadmin@pos.local",
   owner: process.env.NEXT_PUBLIC_OWNER_EMAIL || "owner@pos.local",
   staff: process.env.NEXT_PUBLIC_STAFF_EMAIL || "staff@pos.local",
+  superadmin: process.env.NEXT_PUBLIC_SUPERADMIN_EMAIL || "superadmin@pos.local",
 };
 
 export const API_URL = SUPABASE_URL;
@@ -47,6 +49,29 @@ type ApiConfig = {
   responseType?: string;
 };
 
+type StoreRow = {
+  id: number;
+  name: string;
+  is_active: boolean;
+  subscription_plans?: { name?: string | null } | Array<{ name?: string | null }> | null;
+  branches?: Array<{
+    id: number;
+    name: string;
+    address: string | null;
+    phone: string | null;
+    is_active: boolean;
+  }>;
+  subscriptions?: Array<{
+    plan: string;
+    expires_at: string;
+    status: string;
+  }>;
+  profiles?: Array<{
+    id: string;
+    is_active: boolean;
+  }>;
+};
+
 function asResponse<T>(data: T): ApiResponse<T> {
   return { data };
 }
@@ -72,6 +97,12 @@ function toApiError(error: any): never {
   const wrapped: any = new Error(message);
   wrapped.response = { data: { detail: message }, status: error?.code === "42501" ? 403 : 400 };
   throw wrapped;
+}
+
+function throwApiError(message: string, status = 400): never {
+  const error: any = new Error(message);
+  error.response = { data: { detail: message }, status };
+  throw error;
 }
 
 // Edge Function trả lỗi qua body {detail}. supabase-js gói nó trong
@@ -100,6 +131,25 @@ function unsupportedFeature(feature: string): never {
   throw error;
 }
 
+function mapStore(row: StoreRow) {
+  const branch = row.branches?.[0];
+  const plan = Array.isArray(row.subscription_plans) ? row.subscription_plans[0] : row.subscription_plans;
+  const activeSubscription =
+    row.subscriptions?.find((subscription) => subscription.status === "active") ||
+    row.subscriptions?.[0];
+
+  return {
+    id: row.id,
+    name: row.name,
+    address: branch?.address || null,
+    phone: branch?.phone || null,
+    subscription_tier: activeSubscription?.plan || plan?.name || "free",
+    subscription_expires_at: activeSubscription?.expires_at || null,
+    is_active: Boolean(row.is_active && (branch?.is_active ?? true)),
+    users_count: row.profiles?.filter((profile) => profile.is_active).length || 0,
+  };
+}
+
 async function requireProfile() {
   const { data: userData, error: userError } = await getSupabase().auth.getUser();
   if (userError) toApiError(userError);
@@ -116,6 +166,38 @@ async function requireProfile() {
     .single();
 
   if (error) toApiError(error);
+  if (!data.is_active) throwApiError("Tài khoản đã bị khóa.", 403);
+
+  if (data.role !== "superadmin") {
+    if (!data.organization_id || !data.branch_id) {
+      throwApiError("Hồ sơ người dùng thiếu tổ chức hoặc chi nhánh.", 403);
+    }
+
+    const { data: branch, error: branchError } = await getSupabase()
+      .from("branches")
+      .select("id, is_active")
+      .eq("id", data.branch_id)
+      .maybeSingle();
+    if (branchError) toApiError(branchError);
+    if (!branch) throwApiError("Chi nhánh của tài khoản này không tồn tại trong hệ thống.", 403);
+    if (!branch.is_active) {
+      throwApiError("Chi nhánh đã bị khóa. Vui lòng liên hệ Admin tổng để được hỗ trợ.", 403);
+    }
+
+    const { data: subscription, error: subscriptionError } = await getSupabase()
+      .from("subscriptions")
+      .select("id")
+      .eq("branch_id", data.branch_id)
+      .eq("service_code", "pos_fb")
+      .eq("status", "active")
+      .gt("expires_at", new Date().toISOString())
+      .maybeSingle();
+    if (subscriptionError) toApiError(subscriptionError);
+    if (!subscription) {
+      throwApiError("Thuê bao POS F&B của chi nhánh đã hết hạn hoặc chưa được kích hoạt.", 403);
+    }
+  }
+
   return data;
 }
 
@@ -149,6 +231,10 @@ function toRangeEnd(value: string | null): string | null {
   return value ? new Date(`${value}T23:59:59.999`).toISOString() : null;
 }
 
+function monthLabel(value: Date) {
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}`;
+}
+
 async function getFinancialReport(branchId: number, from: string | null, to: string | null) {
   const { data, error } = await getSupabase().rpc("get_financial_report", {
     p_branch_id: branchId,
@@ -175,11 +261,195 @@ async function getFinancialReport(branchId: number, from: string | null, to: str
   };
 }
 
+async function getSuperStats(orgId: number | null) {
+  const orgQuery = getSupabase()
+    .from("organizations")
+    .select("id, name, is_active, subscription_plans(name)");
+  if (orgId) orgQuery.eq("id", orgId);
+  const { data: orgs, error: orgsError } = await orgQuery.order("created_at", { ascending: false });
+  if (orgsError) toApiError(orgsError);
+
+  const orgIds = (orgs || []).map((org: any) => org.id);
+  if (orgId && orgIds.length === 0) {
+    return {
+      scope: "organization",
+      total_orgs: 0,
+      total_orgs_active: 0,
+      total_branches: 0,
+      total_users: 0,
+      total_orders: 0,
+      total_revenue: 0,
+      active_subscriptions: 0,
+      monthly_revenue: [],
+      org_stats: [],
+    };
+  }
+
+  const [branchesResult, usersResult, ordersResult, subscriptionsResult] = await Promise.all([
+    getSupabase().from("branches").select("id, organization_id").in("organization_id", orgIds.length ? orgIds : [-1]),
+    getSupabase().from("profiles").select("id, organization_id, role").in("organization_id", orgIds.length ? orgIds : [-1]),
+    getSupabase()
+      .from("sales_orders")
+      .select("organization_id, final_amount, status, date")
+      .in("organization_id", orgIds.length ? orgIds : [-1])
+      .in("status", ["completed", "partially_refunded", "refunded"]),
+    getSupabase()
+      .from("subscriptions")
+      .select("id, organization_id")
+      .in("organization_id", orgIds.length ? orgIds : [-1])
+      .eq("status", "active")
+      .gt("expires_at", new Date().toISOString()),
+  ]);
+
+  if (branchesResult.error) toApiError(branchesResult.error);
+  if (usersResult.error) toApiError(usersResult.error);
+  if (ordersResult.error) toApiError(ordersResult.error);
+  if (subscriptionsResult.error) toApiError(subscriptionsResult.error);
+
+  const branches = branchesResult.data || [];
+  const users = (usersResult.data || []).filter((user: any) => user.role !== "superadmin");
+  const orders = ordersResult.data || [];
+  const activeSubscriptions = subscriptionsResult.data || [];
+  const totalRevenue = orders.reduce((sum: number, order: any) => sum + Number(order.final_amount || 0), 0);
+
+  const monthlyRevenueMap = new Map<string, number>();
+  for (let i = 5; i >= 0; i -= 1) {
+    const date = new Date();
+    date.setMonth(date.getMonth() - i, 1);
+    monthlyRevenueMap.set(monthLabel(date), 0);
+  }
+  orders.forEach((order: any) => {
+    if (!order.date) return;
+    const label = monthLabel(new Date(order.date));
+    if (monthlyRevenueMap.has(label)) {
+      monthlyRevenueMap.set(label, (monthlyRevenueMap.get(label) || 0) + Number(order.final_amount || 0));
+    }
+  });
+
+  return {
+    scope: orgId ? "organization" : "system",
+    total_orgs: orgs?.length || 0,
+    total_orgs_active: (orgs || []).filter((org: any) => org.is_active).length,
+    total_branches: branches.length,
+    total_users: users.length,
+    total_orders: orders.length,
+    total_revenue: totalRevenue,
+    active_subscriptions: activeSubscriptions.length,
+    monthly_revenue: Array.from(monthlyRevenueMap.entries()).map(([label, revenue]) => ({ label, revenue })),
+    org_stats: (orgs || []).map((org: any) => ({
+      id: org.id,
+      name: org.name,
+      is_active: org.is_active,
+      plan: org.subscription_plans?.name || org.subscription_plans?.[0]?.name || "—",
+      users: users.filter((user: any) => user.organization_id === org.id).length,
+      orders: orders.filter((order: any) => order.organization_id === org.id).length,
+      revenue: orders
+        .filter((order: any) => order.organization_id === org.id)
+        .reduce((sum: number, order: any) => sum + Number(order.final_amount || 0), 0),
+    })),
+  };
+}
+
+async function getSaasMetrics() {
+  const stats = await getSuperStats(null);
+  return {
+    mrr: 0,
+    total_organizations: stats.total_orgs,
+    active_organizations: stats.total_orgs_active,
+    churn_rate_percent: stats.total_orgs > 0
+      ? Number((((stats.total_orgs - stats.total_orgs_active) / stats.total_orgs) * 100).toFixed(2))
+      : 0,
+    ltv: stats.total_orgs_active > 0 ? Math.round(stats.total_revenue / stats.total_orgs_active) : 0,
+  };
+}
+
+async function getSuperAuditLogs(query: URLSearchParams) {
+  const limit = Number(query.get("limit") || 50);
+  const offset = Number(query.get("offset") || 0);
+  const orgId = query.get("org_id");
+  const baseSelect = "id, action, description, created_at, ip_address, organization_id, branch_id, profiles(username, role), organizations(name), branches(name)";
+
+  let rowsQuery = getSupabase()
+    .from("audit_logs")
+    .select(baseSelect)
+    .order("created_at", { ascending: false })
+    .range(offset, offset + limit - 1);
+  let countQuery = getSupabase()
+    .from("audit_logs")
+    .select("id", { count: "exact", head: true });
+
+  if (orgId) {
+    rowsQuery = rowsQuery.eq("organization_id", Number(orgId));
+    countQuery = countQuery.eq("organization_id", Number(orgId));
+  }
+
+  const [{ data, error }, { count, error: countError }] = await Promise.all([rowsQuery, countQuery]);
+  if (error) toApiError(error);
+  if (countError) toApiError(countError);
+
+  return {
+    total: count || 0,
+    items: (data || []).map((row: any) => {
+      const actor = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+      const organization = Array.isArray(row.organizations) ? row.organizations[0] : row.organizations;
+      const branch = Array.isArray(row.branches) ? row.branches[0] : row.branches;
+      return {
+        id: row.id,
+        action: row.action,
+        description: row.description,
+        created_at: row.created_at,
+        ip_address: row.ip_address,
+        actor: actor?.username || "system",
+        actor_role: actor?.role || null,
+        org_id: row.organization_id,
+        org_name: organization?.name || null,
+        branch_id: row.branch_id,
+        branch_name: branch?.name || null,
+      };
+    }),
+  };
+}
+
 async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiResponse> {
   const { path, query } = cleanPath(pathWithQuery, config);
 
   if (path === "/api/v1/auth/me") {
     return asResponse(await requireProfile());
+  }
+
+  if (path === "/api/v1/auth/super/organizations") {
+    const { data, error } = await getSupabase().from("organizations").select("*").order("created_at", { ascending: false });
+    if (error) toApiError(error);
+    return asResponse(data || []);
+  }
+
+  if (path === "/api/v1/auth/super/stores") {
+    const { data, error } = await getSupabase()
+      .from("organizations")
+      .select(`
+        id,
+        name,
+        is_active,
+        subscription_plans(name),
+        branches(id, name, address, phone, is_active),
+        subscriptions(plan, expires_at, status),
+        profiles(id, is_active)
+      `)
+      .order("created_at", { ascending: false });
+    if (error) toApiError(error);
+    return asResponse(((data || []) as StoreRow[]).map(mapStore));
+  }
+
+  if (path.startsWith("/api/v1/auth/super/audit-logs")) {
+    return asResponse(await getSuperAuditLogs(query));
+  }
+
+  if (path === "/api/v1/auth/super/stats") {
+    return asResponse(await getSuperStats(query.get("org_id") ? Number(query.get("org_id")) : null));
+  }
+
+  if (path === "/api/v1/reports/saas-metrics") {
+    return asResponse(await getSaasMetrics());
   }
 
   const { branchId, organizationId } = await activeContext();
@@ -403,32 +673,6 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     })));
   }
 
-  if (path === "/api/v1/auth/super/organizations" || path === "/api/v1/auth/super/stores") {
-    const { data, error } = await getSupabase().from("organizations").select("*").order("created_at", { ascending: false });
-    if (error) toApiError(error);
-    return asResponse(data || []);
-  }
-
-  if (path.startsWith("/api/v1/auth/super/audit-logs")) {
-    const { data, error } = await getSupabase().from("audit_logs").select("*").order("created_at", { ascending: false }).limit(100);
-    if (error) toApiError(error);
-    return asResponse(data || []);
-  }
-
-  if (path === "/api/v1/auth/super/stats" || path === "/api/v1/reports/saas-metrics") {
-    const [{ count: organizations }, { count: branches }, { count: activeSubscriptions }] = await Promise.all([
-      getSupabase().from("organizations").select("id", { count: "exact", head: true }),
-      getSupabase().from("branches").select("id", { count: "exact", head: true }),
-      getSupabase().from("subscriptions").select("id", { count: "exact", head: true }).eq("status", "active"),
-    ]);
-    return asResponse({
-      organizations: organizations || 0,
-      branches: branches || 0,
-      revenue: 0,
-      active_subscriptions: activeSubscriptions || 0,
-    });
-  }
-
   if (path === "/api/v1/reports/excel") {
     unsupportedFeature("Excel export");
   }
@@ -448,6 +692,22 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
     if (error) toApiError(error);
     if (typeof window !== "undefined") localStorage.setItem("melio_token", data.session?.access_token || "");
     return asResponse({ access_token: data.session?.access_token, user: data.user });
+  }
+
+  if (path === "/api/v1/auth/super/stores") {
+    const { data, error } = await invokeFunction("manage-branch-user", {
+      action: "create_store",
+      name: payload?.name,
+      address: payload?.address || null,
+      phone: payload?.phone || null,
+      subscription_tier: payload?.subscription_tier || "free",
+      subscription_expires_at: payload?.subscription_expires_at || null,
+      owner_username: payload?.owner_username,
+      owner_password: payload?.owner_password,
+      owner_full_name: payload?.owner_full_name || null,
+    });
+    if (error) toApiError(error);
+    return asResponse(data);
   }
 
   const { branchId, organizationId, profile } = await activeContext();
@@ -738,12 +998,26 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   if (path === "/api/v1/ai/forecast") unsupportedFeature("AI revenue forecast");
   if (path === "/api/v1/ai/ocr") unsupportedFeature("AI invoice OCR");
   if (path === "/api/v1/saas/signup") unsupportedFeature("SaaS self signup");
-  if (path === "/api/v1/auth/super/stores") unsupportedFeature("Superadmin store creation");
-
   unsupportedFeature(`POST ${path}`);
 }
 
 async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<ApiResponse> {
+  const superStoreMatch = path.match(/^\/api\/v1\/auth\/super\/stores\/(\d+)$/);
+  if (superStoreMatch) {
+    const { data, error } = await invokeFunction("manage-branch-user", {
+      action: "update_store",
+      organization_id: Number(superStoreMatch[1]),
+      name: payload?.name,
+      address: payload?.address || null,
+      phone: payload?.phone || null,
+      subscription_tier: payload?.subscription_tier,
+      subscription_expires_at: payload?.subscription_expires_at || null,
+      is_active: payload?.is_active,
+    });
+    if (error) toApiError(error);
+    return asResponse(data);
+  }
+
   const { branchId } = await activeContext();
 
   const itemStatusMatch = path.match(/^\/api\/v1\/pos\/order-items\/(\d+)\/status$/);
@@ -824,6 +1098,16 @@ async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<
 }
 
 async function del(path: string, _config?: ApiConfig): Promise<ApiResponse> {
+  const superStoreMatch = path.match(/^\/api\/v1\/auth\/super\/stores\/(\d+)$/);
+  if (superStoreMatch) {
+    const { data, error } = await invokeFunction("manage-branch-user", {
+      action: "delete_store",
+      organization_id: Number(superStoreMatch[1]),
+    });
+    if (error) toApiError(error);
+    return asResponse(data);
+  }
+
   const userMatch = path.match(/^\/api\/v1\/auth\/users\/(.+)$/);
   if (userMatch) {
     // Khóa tài khoản (soft delete) — không xóa auth user để lịch sử ca/đơn còn

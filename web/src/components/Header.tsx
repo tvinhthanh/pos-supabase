@@ -46,6 +46,12 @@ export default function Header({ onMenuToggle }: HeaderProps) {
         return "Lịch sử ca";
       case "/marketing":
         return "Marketing & Loyalty";
+      case "/superadmin/stores":
+        return "Cửa hàng & Chủ tiệm";
+      case "/superadmin/stats":
+        return "Thống kê hệ thống";
+      case "/superadmin/audit-logs":
+        return "Audit logs";
       default:
         return "Hệ thống";
     }
@@ -108,7 +114,7 @@ export default function Header({ onMenuToggle }: HeaderProps) {
             </div>
             
             <div className="relative flex h-8.5 w-8.5 items-center justify-center rounded-xl bg-indigo-600/10 text-indigo-400 border border-indigo-500/20 font-bold text-sm uppercase shrink-0">
-              {user.role === "owner" ? (
+              {user.role === "owner" || user.role === "superadmin" ? (
                 <ShieldCheck className="absolute -bottom-1 -right-1 h-3.5 w-3.5 text-emerald-400 fill-slate-950" />
               ) : null}
               {displayName.charAt(0)}

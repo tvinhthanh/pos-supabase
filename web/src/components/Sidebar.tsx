@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard, ShoppingCart, Package, DollarSign,
   Users, BarChart3, LogOut, Coffee, ShieldCheck, User, X,
-  Map, History, Megaphone, Scale
+  Map, History, Megaphone, Scale, Store
 } from "lucide-react";
 import api, { supabase } from "@/utils/api";
 
@@ -36,8 +36,18 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
   };
 
   const isOwner = user?.role === "owner" || user?.role === "superadmin";
+  const isSuperadmin = user?.role === "superadmin";
 
-  const navGroups = [
+  const navGroups = isSuperadmin ? [
+    {
+      title: "SaaS Admin",
+      items: [
+        { name: "Cửa hàng & Chủ tiệm", path: "/superadmin/stores", icon: Store },
+        { name: "Thống kê hệ thống", path: "/superadmin/stats", icon: BarChart3 },
+        { name: "Audit logs", path: "/superadmin/audit-logs", icon: History },
+      ]
+    }
+  ] : [
     {
       title: "Quản lý quán",
       items: [
@@ -86,7 +96,9 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             </div>
             <div>
               <span className="text-base font-bold tracking-tight text-slate-100 block">MELIO POS</span>
-              <span className="text-[10px] text-indigo-400 font-medium tracking-wide">Một quán / Một chi nhánh</span>
+              <span className="text-[10px] text-indigo-400 font-medium tracking-wide">
+                {isSuperadmin ? "SaaS Administration" : "Một quán / Một chi nhánh"}
+              </span>
             </div>
           </div>
 
@@ -140,7 +152,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
         {user && (
           <div className="flex items-center space-x-3 px-3 py-2.5 bg-slate-900/30 rounded-xl border border-slate-900/50 mb-3">
             <div className="bg-slate-900 p-1.5 rounded-lg border border-slate-800">
-              {user.role === "owner" ? (
+              {user.role === "owner" || user.role === "superadmin" ? (
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
               ) : (
                 <User className="w-4 h-4 text-indigo-400" />

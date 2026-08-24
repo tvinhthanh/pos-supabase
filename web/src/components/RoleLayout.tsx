@@ -13,6 +13,7 @@ type CurrentUser = {
 };
 
 const PUBLIC_PATHS = new Set(["/signup"]);
+const SUPERADMIN_PREFIX = "/superadmin";
 
 export default function RoleLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -30,18 +31,30 @@ export default function RoleLayout({ children }: { children: React.ReactNode }) 
   });
 
   const isStaff = user?.role === "staff";
+  const isSuperadmin = user?.role === "superadmin";
 
   useEffect(() => {
     if (isStaff && pathname !== "/pos") {
       router.replace("/pos");
     }
-  }, [isStaff, pathname, router]);
+    if (isSuperadmin && !pathname.startsWith(SUPERADMIN_PREFIX)) {
+      router.replace("/superadmin/stores");
+    }
+    if (user && !isSuperadmin && pathname.startsWith(SUPERADMIN_PREFIX)) {
+      router.replace("/");
+    }
+  }, [isStaff, isSuperadmin, pathname, router, user]);
 
   if (isPublicPath) {
     return <>{children}</>;
   }
 
-  if (isLoading || (isStaff && pathname !== "/pos")) {
+  if (
+    isLoading ||
+    (isStaff && pathname !== "/pos") ||
+    (isSuperadmin && !pathname.startsWith(SUPERADMIN_PREFIX)) ||
+    (Boolean(user) && !isSuperadmin && pathname.startsWith(SUPERADMIN_PREFIX))
+  ) {
     return (
       <div className="flex h-screen items-center justify-center bg-slate-950">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-500"></div>

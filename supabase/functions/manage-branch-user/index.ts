@@ -47,7 +47,35 @@ type UpdatePayload = {
   is_active?: boolean
 }
 
-type Payload = CreatePayload | UpdatePayload
+type CreateStorePayload = {
+  action: 'create_store'
+  name: string
+  address?: string | null
+  phone?: string | null
+  subscription_tier?: string
+  subscription_expires_at?: string | null
+  owner_username: string
+  owner_password: string
+  owner_full_name?: string | null
+}
+
+type UpdateStorePayload = {
+  action: 'update_store'
+  organization_id: number
+  name?: string
+  address?: string | null
+  phone?: string | null
+  subscription_tier?: string
+  subscription_expires_at?: string | null
+  is_active?: boolean
+}
+
+type DeleteStorePayload = {
+  action: 'delete_store'
+  organization_id: number
+}
+
+type Payload = CreatePayload | UpdatePayload | CreateStorePayload | UpdateStorePayload | DeleteStorePayload
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status })
@@ -138,6 +166,96 @@ async function assertUserQuota(organizationId: number): Promise<string | null> {
     return `Gói dịch vụ chỉ cho phép ${maxUsers} tài khoản đang hoạt động. Hãy khóa bớt tài khoản cũ hoặc nâng gói.`
   }
   return null
+}
+
+async function requireSuperadmin(actor: { role: string }): Promise<Response | null> {
+  return actor.role === 'superadmin' ? null : fail('Chỉ superadmin mới được quản lý cửa hàng.', 403)
+}
+
+async function findPlanId(tier: string): Promise<number | null> {
+  const { data: exact } = await admin
+    .from('subscription_plans')
+    .select('id')
+    .eq('name', tier)
+    .eq('is_active', true)
+    .maybeSingle()
+
+  if (exact?.id) return exact.id
+
+  const { data: fallback } = await admin
+    .from('subscription_plans')
+    .select('id')
+    .eq('is_active', true)
+    .order('id', { ascending: true })
+    .limit(1)
+    .maybeSingle()
+
+  return fallback?.id ?? null
+}
+
+async function seedBranchDefaults(
+  organizationId: number,
+  branchId: number,
+  tier: string,
+  expiresAt: string,
+): Promise<string | null> {
+  const serviceCodes = ['pos_fb', 'inventory', 'cashbook', 'crm_loyalty']
+  const { error: subscriptionsError } = await admin
+    .from('subscriptions')
+    .insert(serviceCodes.map((service_code) => ({
+      organization_id: organizationId,
+      branch_id: branchId,
+      service_code,
+      status: 'active',
+      plan: tier,
+      expires_at: expiresAt,
+    })))
+  if (subscriptionsError) return subscriptionsError.message
+
+  const { data: area, error: areaError } = await admin
+    .from('areas')
+    .insert({ organization_id: organizationId, branch_id: branchId, name: 'Main Floor' })
+    .select('id')
+    .single()
+  if (areaError || !area) return areaError?.message ?? 'Không tạo được khu vực mặc định.'
+
+  const { error: tablesError } = await admin
+    .from('tables')
+    .insert(['Table 1', 'Table 2', 'Table 3', 'Takeaway'].map((name) => ({
+      organization_id: organizationId,
+      branch_id: branchId,
+      area_id: area.id,
+      name,
+      is_active: true,
+    })))
+  if (tablesError) return tablesError.message
+
+  const { error: categoriesError } = await admin
+    .from('expense_categories')
+    .insert([
+      { code: 'ingredients', name: 'Nguyên vật liệu', sub_categories: ['Nhập hàng', 'Vận chuyển'] },
+      { code: 'operations', name: 'Vận hành', sub_categories: ['Điện', 'Nước', 'Internet', 'Mặt bằng'] },
+      { code: 'payroll', name: 'Lương nhân viên', sub_categories: ['Lương', 'Thưởng', 'Phụ cấp'] },
+      { code: 'marketing', name: 'Marketing', sub_categories: ['Quảng cáo', 'Khuyến mãi'] },
+      { code: 'others', name: 'Khác', sub_categories: ['Khác'] },
+    ].map((category) => ({ organization_id: organizationId, branch_id: branchId, ...category })))
+  if (categoriesError) return categoriesError.message
+
+  const { error: rulesError } = await admin
+    .from('approval_rules')
+    .insert([
+      { action_type: 'refund', auto_approve_under: 100000, manager_approve_above: 100000, owner_approve_above: 500000 },
+      { action_type: 'opex_limit', auto_approve_under: 200000, manager_approve_above: 200000, owner_approve_above: 1000000 },
+      { action_type: 'price_change', auto_approve_under: null, manager_approve_above: 0, owner_approve_above: 500000 },
+      { action_type: 'inventory_adjustment', auto_approve_under: 100000, manager_approve_above: 100000, owner_approve_above: 500000 },
+      { action_type: 'kitchen_cancel', auto_approve_under: 100000, manager_approve_above: 100000, owner_approve_above: 500000 },
+    ].map((rule) => ({
+      organization_id: organizationId,
+      branch_id: branchId,
+      is_enabled: true,
+      ...rule,
+    })))
+  return rulesError?.message ?? null
 }
 
 async function handleCreate(actor: { role: string; organization_id: number }, payload: CreatePayload) {
@@ -275,6 +393,205 @@ async function handleUpdate(actor: { role: string; organization_id: number }, pa
   return json({ user_id: target.id, updated: true })
 }
 
+async function handleCreateStore(actor: { role: string }, payload: CreateStorePayload) {
+  const permissionError = await requireSuperadmin(actor)
+  if (permissionError) return permissionError
+
+  const name = (payload.name ?? '').trim()
+  const username = (payload.owner_username ?? '').trim().toLowerCase()
+  const password = payload.owner_password ?? ''
+  const tier = (payload.subscription_tier ?? 'free').trim() || 'free'
+  const expiresAt = payload.subscription_expires_at ?? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
+
+  if (!name) return fail('Tên cửa hàng là bắt buộc.')
+  if (!username) return fail('Tên đăng nhập owner là bắt buộc.')
+  if (!/^[a-z0-9._-]+$/.test(username)) {
+    return fail('Tên đăng nhập owner chỉ gồm chữ thường, số và các ký tự . _ -')
+  }
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return fail(`Mật khẩu owner phải có ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`)
+  }
+
+  const planId = await findPlanId(tier)
+  const { data: organization, error: orgError } = await admin
+    .from('organizations')
+    .insert({ name, plan_id: planId, isolation_mode: 'shared', is_active: true })
+    .select('id')
+    .single()
+  if (orgError || !organization) return fail(`Tạo tổ chức thất bại: ${orgError?.message ?? 'unknown error'}`, 400)
+
+  const organizationId = organization.id as number
+  let createdUserId: string | null = null
+
+  const rollback = async () => {
+    if (createdUserId) await admin.auth.admin.deleteUser(createdUserId)
+    await admin.from('organizations').delete().eq('id', organizationId)
+  }
+
+  const { data: branch, error: branchError } = await admin
+    .from('branches')
+    .insert({
+      organization_id: organizationId,
+      name,
+      address: payload.address ?? null,
+      phone: payload.phone ?? null,
+      is_active: true,
+    })
+    .select('id')
+    .single()
+
+  if (branchError || !branch) {
+    await rollback()
+    return fail(`Tạo chi nhánh thất bại: ${branchError?.message ?? 'unknown error'}`, 400)
+  }
+
+  const branchId = branch.id as number
+  const defaultsError = await seedBranchDefaults(organizationId, branchId, tier, expiresAt)
+  if (defaultsError) {
+    await rollback()
+    return fail(`Tạo dữ liệu mặc định thất bại: ${defaultsError}`, 400)
+  }
+
+  const email = username.includes('@') ? username : `${username}@${internalEmailDomain}`
+  const { data: created, error: createError } = await admin.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+    user_metadata: {
+      username,
+      full_name: payload.owner_full_name ?? null,
+      role: 'owner',
+      organization_id: organizationId,
+      branch_id: branchId,
+    },
+  })
+
+  if (createError || !created?.user) {
+    await rollback()
+    return fail(createError?.message ?? 'Không tạo được tài khoản owner.', 400)
+  }
+  createdUserId = created.user.id
+
+  const { error: profileError } = await admin
+    .from('profiles')
+    .update({
+      username,
+      full_name: payload.owner_full_name ?? null,
+      role: 'owner',
+      hourly_rate: 0,
+      organization_id: organizationId,
+      branch_id: branchId,
+      is_active: true,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', createdUserId)
+
+  if (profileError) {
+    await rollback()
+    return fail(`Tạo hồ sơ owner thất bại: ${profileError.message}`, 400)
+  }
+
+  const assignmentError = await assignBranchRole(createdUserId, organizationId, branchId, 'owner')
+  if (assignmentError) {
+    await rollback()
+    return fail(`Phân quyền owner thất bại: ${assignmentError}`, 400)
+  }
+
+  return json({ organization_id: organizationId, branch_id: branchId, owner_user_id: createdUserId })
+}
+
+async function handleUpdateStore(actor: { role: string }, payload: UpdateStorePayload) {
+  const permissionError = await requireSuperadmin(actor)
+  if (permissionError) return permissionError
+  if (!payload.organization_id) return fail('Thiếu organization_id.')
+  if (payload.subscription_expires_at === null) {
+    return fail('Hạn thuê bao là bắt buộc.')
+  }
+
+  const { data: branch } = await admin
+    .from('branches')
+    .select('id')
+    .eq('organization_id', payload.organization_id)
+    .order('id', { ascending: true })
+    .limit(1)
+    .maybeSingle()
+
+  const tier = payload.subscription_tier?.trim()
+  const orgUpdates: Record<string, unknown> = {}
+  if (payload.name !== undefined) orgUpdates.name = payload.name
+  if (payload.is_active !== undefined) orgUpdates.is_active = payload.is_active
+  if (tier) orgUpdates.plan_id = await findPlanId(tier)
+
+  if (Object.keys(orgUpdates).length > 0) {
+    const { error } = await admin
+      .from('organizations')
+      .update(orgUpdates)
+      .eq('id', payload.organization_id)
+    if (error) return fail(`Cập nhật cửa hàng thất bại: ${error.message}`, 400)
+  }
+
+  if (branch?.id) {
+    const branchUpdates: Record<string, unknown> = {}
+    if (payload.name !== undefined) branchUpdates.name = payload.name
+    if (payload.address !== undefined) branchUpdates.address = payload.address
+    if (payload.phone !== undefined) branchUpdates.phone = payload.phone
+    if (payload.is_active !== undefined) branchUpdates.is_active = payload.is_active
+
+    if (Object.keys(branchUpdates).length > 0) {
+      const { error } = await admin
+        .from('branches')
+        .update(branchUpdates)
+        .eq('id', branch.id)
+      if (error) return fail(`Cập nhật chi nhánh thất bại: ${error.message}`, 400)
+    }
+
+    const subscriptionUpdates: Record<string, unknown> = {}
+    if (tier) subscriptionUpdates.plan = tier
+    if (payload.subscription_expires_at !== undefined) subscriptionUpdates.expires_at = payload.subscription_expires_at
+    if (payload.is_active !== undefined) subscriptionUpdates.status = payload.is_active ? 'active' : 'suspended'
+
+    if (Object.keys(subscriptionUpdates).length > 0) {
+      const { error } = await admin
+        .from('subscriptions')
+        .update(subscriptionUpdates)
+        .eq('organization_id', payload.organization_id)
+        .eq('branch_id', branch.id)
+      if (error) return fail(`Cập nhật thuê bao thất bại: ${error.message}`, 400)
+    }
+  }
+
+  return json({ organization_id: payload.organization_id, updated: true })
+}
+
+async function handleDeleteStore(actor: { role: string; organization_id: number }, payload: DeleteStorePayload) {
+  const permissionError = await requireSuperadmin(actor)
+  if (permissionError) return permissionError
+  if (!payload.organization_id) return fail('Thiếu organization_id.')
+  if (payload.organization_id === actor.organization_id) {
+    return fail('Không được xóa tổ chức đang chứa tài khoản superadmin hiện tại.', 403)
+  }
+
+  const { data: users, error: usersError } = await admin
+    .from('profiles')
+    .select('id')
+    .eq('organization_id', payload.organization_id)
+
+  if (usersError) return fail(`Không đọc được danh sách user: ${usersError.message}`, 400)
+
+  for (const user of users ?? []) {
+    const { error } = await admin.auth.admin.deleteUser(user.id)
+    if (error) return fail(`Xóa auth user ${user.id} thất bại: ${error.message}`, 400)
+  }
+
+  const { error } = await admin
+    .from('organizations')
+    .delete()
+    .eq('id', payload.organization_id)
+
+  if (error) return fail(`Xóa cửa hàng thất bại: ${error.message}`, 400)
+  return json({ organization_id: payload.organization_id, deleted: true })
+}
+
 Deno.serve(async (request) => {
   if (request.method !== 'POST') {
     return fail('Method Not Allowed', 405)
@@ -296,7 +613,13 @@ Deno.serve(async (request) => {
       return await handleCreate(actor, payload)
     case 'update':
       return await handleUpdate(actor, payload)
+    case 'create_store':
+      return await handleCreateStore(actor, payload)
+    case 'update_store':
+      return await handleUpdateStore(actor, payload)
+    case 'delete_store':
+      return await handleDeleteStore(actor, payload)
     default:
-      return fail('action phải là "create" hoặc "update".')
+      return fail('action không hợp lệ.')
   }
 })
