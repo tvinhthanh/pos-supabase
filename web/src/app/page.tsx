@@ -15,9 +15,16 @@ import {
 
 const money = (value: unknown) => Number(value || 0).toLocaleString("vi-VN");
 
+const toDateInput = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
 export default function Dashboard() {
   const [user, setUser] = useState<{ role: string } | null>(null);
   const [checkingRole, setCheckingRole] = useState(true);
+
+  const now = new Date();
+  const monthStart = toDateInput(new Date(now.getFullYear(), now.getMonth(), 1));
+  const monthEnd = toDateInput(now);
 
   useEffect(() => {
     api.get("/api/v1/auth/me")
@@ -32,11 +39,12 @@ export default function Dashboard() {
 
   const isEnabled = !checkingRole && user !== null;
 
-  // 1. Fetch dữ liệu báo cáo tài chính
+  // 1. Fetch dữ liệu báo cáo tài chính — thẻ KPI ghi "tháng" nên phải lọc theo
+  // tháng hiện tại, không lấy toàn bộ lịch sử.
   const { data: report, isLoading: loadingReport } = useQuery({
-    queryKey: ["financialReport"],
+    queryKey: ["financialReport", monthStart, monthEnd],
     queryFn: async () => {
-      const res = await api.get("/api/v1/reports/financial");
+      const res = await api.get(`/api/v1/reports/financial?start_date=${monthStart}&end_date=${monthEnd}`);
       return res.data;
     },
     enabled: isEnabled
@@ -87,11 +95,13 @@ export default function Dashboard() {
     const last7Days = Array.from({ length: 7 }, (_, i) => {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      return d.toISOString().split("T")[0];
+      return toDateInput(d);
     }).reverse();
 
     return last7Days.map(dateStr => {
-      const dayOrders = orders.filter((o: any) => o.date?.split("T")[0] === dateStr);
+      // o.date là timestamptz (UTC); phải quy về ngày địa phương, nếu không đơn
+      // bán sau nửa đêm giờ VN bị đẩy về hôm trước.
+      const dayOrders = orders.filter((o: any) => o.date && toDateInput(new Date(o.date)) === dateStr);
       const total = dayOrders.reduce((sum: number, o: any) => sum + Number(o.final_amount || 0), 0);
       const dateObj = new Date(dateStr);
       return {

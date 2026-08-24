@@ -12,6 +12,7 @@ Use this as the release gate before putting real customer data into the system.
 
 ## Supabase Auth
 
+- **Custom Access Token hook is enabled** — Dashboard → Authentication → Hooks → Customize Access Token (JWT) → schema `app`, function `custom_access_token_hook`. Without it every session carries no `app_metadata`, so `app.current_role()` falls back to `staff` and `app.branch_ids()` is empty: owners read nothing and every write is denied by RLS. Verify after enabling by decoding a fresh access token and checking `app_metadata.role` / `app_metadata.branch_ids`.
 - Production users are created through Supabase Auth/Admin flow, not seed SQL.
 - No default passwords exist in production.
 - Email confirmation and password recovery templates are reviewed.
@@ -37,6 +38,13 @@ Use this as the release gate before putting real customer data into the system.
 - `product-images` write/update/delete is restricted to manager-or-above users in the target branch.
 - `adjustment-attachments` read/write/delete is restricted to users assigned to the target branch.
 - Private evidence files are not stored in public buckets.
+
+## Edge Functions
+
+- `supabase functions deploy process-domain-events` and `supabase functions deploy manage-branch-user` both succeed against the production project.
+- `manage-branch-user` is required for the owner's staff-account screen (create account, change password, lock account). Without it the screen fails with a non-2xx Edge Function error.
+- Optional secret `INTERNAL_EMAIL_DOMAIN` matches `NEXT_PUBLIC_INTERNAL_EMAIL_DOMAIN`; otherwise usernames are mapped to `<username>@pos.local`.
+- `SUPABASE_SERVICE_ROLE_KEY` is available to functions only — never to the web container.
 
 ## Feature readiness
 

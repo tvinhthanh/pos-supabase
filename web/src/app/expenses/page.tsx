@@ -1,34 +1,35 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import api from "@/utils/api";
-import { 
-  DollarSign, ClipboardList, Plus, History, Coins, 
+import { CASH_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, paymentMethodLabel, type PaymentMethod } from "@/utils/enums";
+import {
+  DollarSign, ClipboardList, Plus, History, Coins,
   ArrowUpRight, ArrowDownRight, Wallet, Check, AlertCircle, X
 } from "lucide-react";
 
 export default function Expenses() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<"cashbook" | "expense">("cashbook");
-  
+
   // Modal states
   const [showAddExpenseModal, setShowAddExpenseModal] = useState(false);
   const [showAddCashbookModal, setShowAddCashbookModal] = useState(false);
 
-  // Add Expense States
-  const [expCategory, setExpCategory] = useState("operations");
-  const [expSubCat, setExpSubCat] = useState("Điện");
+  // Add Expense States — category_id là bigint của expense_categories, không phải mã text
+  const [expCategory, setExpCategory] = useState<number | "">("");
+  const [expSubCat, setExpSubCat] = useState("");
   const [expAmount, setExpAmount] = useState(0);
-  const [expPayment, setExpPayment] = useState("Tiền mặt");
+  const [expPayment, setExpPayment] = useState<PaymentMethod>("cash");
   const [expDesc, setExpDesc] = useState("");
 
   // Add Other Cashbook states (Thu khác, Chi khác)
   const [cbType, setCbType] = useState<"thu" | "chi">("thu");
   const [cbCategory, setCbCategory] = useState("Chủ góp vốn");
   const [cbAmount, setCbAmount] = useState(0);
-  const [cbPayment, setCbPayment] = useState("Chuyển khoản");
+  const [cbPayment, setCbPayment] = useState<PaymentMethod>("bank_transfer");
   const [cbDesc, setCbDesc] = useState("");
 
   // 1. Fetch cashbook
@@ -66,6 +67,14 @@ export default function Expenses() {
       return res.data;
     }
   });
+
+  // Chốt nhóm chi phí mặc định theo dữ liệu thật thay vì mã cứng "operations"
+  useEffect(() => {
+    if (expCategory !== "" || !categories?.length) return;
+    const first = categories[0];
+    setExpCategory(first.id);
+    setExpSubCat(first.sub_categories?.[0] || "");
+  }, [categories, expCategory]);
 
   // Mutations
   const addExpenseMutation = useMutation({
@@ -120,6 +129,14 @@ export default function Expenses() {
 
   const handleAddExpenseSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (expCategory === "") {
+      alert("Chưa có nhóm chi phí nào cho chi nhánh này.");
+      return;
+    }
+    if (expAmount <= 0) {
+      alert("Số tiền chi phải lớn hơn 0.");
+      return;
+    }
     addExpenseMutation.mutate({
       category_id: expCategory,
       sub_category: expSubCat,
@@ -131,6 +148,10 @@ export default function Expenses() {
 
   const handleAddCashbookSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (cbAmount <= 0) {
+      alert("Số tiền phải lớn hơn 0.");
+      return;
+    }
     // Payload cho API POST /cashbook
     addCashbookMutation.mutate({
       type: cbType,
@@ -142,9 +163,9 @@ export default function Expenses() {
   };
 
   // Cập nhật các tiểu mục nhỏ tùy theo nhóm chi phí được chọn
-  const getSubCategories = () => {
-    const cat = categories?.find((c: any) => c.id === expCategory);
-    return cat ? cat.sub_categories : [];
+  const getSubCategories = (): string[] => {
+    const cat = categories?.find((c: any) => Number(c.id) === Number(expCategory));
+    return cat?.sub_categories || [];
   };
 
   return (
@@ -269,7 +290,7 @@ export default function Expenses() {
                             <td className={`p-4 text-right font-bold ${isThu ? "text-emerald-400" : "text-rose-400"}`}>
                               {isThu ? "+" : "-"}{c.amount.toLocaleString()}đ
                             </td>
-                            <td className="p-4 text-xs">{c.payment_method}</td>
+                            <td className="p-4 text-xs">{paymentMethodLabel(c.payment_method)}</td>
                             <td className="p-4 text-xs text-slate-400 max-w-[200px] truncate" title={c.description}>{c.description}</td>
                             <td className="p-4 text-right pr-6 font-semibold text-slate-200">{c.balance.toLocaleString()}đ</td>
                           </tr>
@@ -315,7 +336,7 @@ export default function Expenses() {
                           <td className="p-4 font-semibold text-slate-100">{e.category_name}</td>
                           <td className="p-4 text-slate-300">{e.sub_category}</td>
                           <td className="p-4 text-right font-bold text-rose-400">{e.amount.toLocaleString()}đ</td>
-                          <td className="p-4 text-xs">{e.payment_method}</td>
+                          <td className="p-4 text-xs">{paymentMethodLabel(e.payment_method)}</td>
                           <td className="p-4 text-xs text-slate-400 pr-6 truncate max-w-[200px]" title={e.description}>{e.description}</td>
                         </tr>
                       ))}
@@ -343,10 +364,11 @@ export default function Expenses() {
                     <select
                       value={expCategory}
                       onChange={(e) => {
-                        setExpCategory(e.target.value);
+                        const nextId = Number(e.target.value);
+                        setExpCategory(nextId);
                         // Cập nhật default sub category cho nhóm tương ứng
-                        const cat = categories?.find((c: any) => c.id === e.target.value);
-                        if (cat && cat.sub_categories.length > 0) setExpSubCat(cat.sub_categories[0]);
+                        const cat = categories?.find((c: any) => Number(c.id) === nextId);
+                        setExpSubCat(cat?.sub_categories?.[0] || "");
                       }}
                       className="w-full px-3 py-2 bg-slate-950 border border-slate-850 rounded-xl text-sm text-white focus:outline-none focus:border-indigo-500"
                     >
@@ -385,11 +407,12 @@ export default function Expenses() {
                   <label className="text-xs font-semibold text-slate-400 block mb-1.5 uppercase">Phương thức thanh toán</label>
                   <select
                     value={expPayment}
-                    onChange={(e) => setExpPayment(e.target.value)}
+                    onChange={(e) => setExpPayment(e.target.value as PaymentMethod)}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-850 rounded-xl text-sm text-white focus:outline-none focus:border-indigo-500"
                   >
-                    <option value="Tiền mặt">Tiền mặt</option>
-                    <option value="Chuyển khoản">Chuyển khoản</option>
+                    {CASH_PAYMENT_METHODS.map((method) => (
+                      <option key={method} value={method}>{PAYMENT_METHOD_LABELS[method]}</option>
+                    ))}
                   </select>
                 </div>
 
@@ -478,11 +501,12 @@ export default function Expenses() {
                   <label className="text-xs font-semibold text-slate-400 block mb-1.5 uppercase">Hình thức</label>
                   <select
                     value={cbPayment}
-                    onChange={(e) => setCbPayment(e.target.value)}
+                    onChange={(e) => setCbPayment(e.target.value as PaymentMethod)}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-850 rounded-xl text-sm text-white focus:outline-none focus:border-indigo-500"
                   >
-                    <option value="Chuyển khoản">Chuyển khoản</option>
-                    <option value="Tiền mặt">Tiền mặt</option>
+                    {CASH_PAYMENT_METHODS.map((method) => (
+                      <option key={method} value={method}>{PAYMENT_METHOD_LABELS[method]}</option>
+                    ))}
                   </select>
                 </div>
 

@@ -3,11 +3,33 @@
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/utils/api";
-import { 
+import { CASH_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, type PaymentMethod } from "@/utils/enums";
+import {
   Users, Plus, Trash2, Edit, User, ShieldCheck, 
   Check, AlertCircle, X, ToggleLeft, ToggleRight,
   DollarSign, Briefcase, Clock, CreditCard, Calendar
 } from "lucide-react";
+
+// Phải khớp với ràng buộc trong Edge Function manage-branch-user và cấu hình
+// Auth (docs/06: minimum password length ≥ 10).
+const MIN_PASSWORD_LENGTH = 10;
+
+// toISOString() quy về UTC nên ở +07 mốc nửa đêm bị lùi 1 ngày.
+const toDateInput = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+const ROLE_OPTIONS = [
+  { value: "staff", label: "Nhân viên (Staff — bán hàng, tạo phiếu chờ duyệt)" },
+  { value: "manager", label: "Quản lý (Manager — danh mục, duyệt cấp quản lý)" },
+  { value: "owner", label: "Chủ cửa hàng (Owner — toàn quyền tổ chức)" },
+];
+
+const ROLE_LABELS: Record<string, string> = {
+  owner: "Quản trị (Owner)",
+  manager: "Quản lý (Manager)",
+  staff: "Nhân viên (Staff)",
+  superadmin: "Superadmin",
+};
 
 export default function UserManagement() {
   const queryClient = useQueryClient();
@@ -21,7 +43,7 @@ export default function UserManagement() {
   // Payroll payment modal state
   const [payingPayrollUser, setPayingPayrollUser] = useState<any | null>(null);
   const [payAmount, setPayAmount] = useState(0);
-  const [payMethod, setPayMethod] = useState("Chuyển khoản");
+  const [payMethod, setPayMethod] = useState<PaymentMethod>("bank_transfer");
   const [payNotes, setPayNotes] = useState("");
 
   // Add User form state
@@ -38,6 +60,12 @@ export default function UserManagement() {
   const [editIsActive, setEditIsActive] = useState(true);
   const [editHourlyRate, setEditHourlyRate] = useState<number>(20000);
 
+  // Kỳ tính lương — mặc định tháng hiện tại
+  const [payFrom, setPayFrom] = useState(
+    toDateInput(new Date(new Date().getFullYear(), new Date().getMonth(), 1))
+  );
+  const [payTo, setPayTo] = useState(toDateInput(new Date()));
+
   // Errors state
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -50,11 +78,12 @@ export default function UserManagement() {
     }
   });
 
-  // 2. Fetch Payroll calculations
+  // 2. Fetch Payroll calculations — luôn theo một KỲ cụ thể. Nếu lấy toàn bộ
+  // lịch sử thì mỗi lần chi lương lại trả cho cùng số giờ đã trả tháng trước.
   const { data: payroll, isLoading: payrollLoading } = useQuery({
-    queryKey: ["payroll"],
+    queryKey: ["payroll", payFrom, payTo],
     queryFn: async () => {
-      const res = await api.get("/api/v1/auth/users/payroll");
+      const res = await api.get(`/api/v1/auth/users/payroll?start_date=${payFrom}&end_date=${payTo}`);
       return res.data;
     },
     enabled: activeSubTab === "payroll"
@@ -78,7 +107,7 @@ export default function UserManagement() {
   });
 
   const editUserMutation = useMutation({
-    mutationFn: async ({ id, payload }: { id: number; payload: any }) => {
+    mutationFn: async ({ id, payload }: { id: string; payload: any }) => {
       const res = await api.patch(`/api/v1/auth/users/${id}`, payload);
       return res.data;
     },
@@ -95,21 +124,21 @@ export default function UserManagement() {
   });
 
   const deleteUserMutation = useMutation({
-    mutationFn: async (id: number) => {
+    mutationFn: async (id: string) => {
       await api.delete(`/api/v1/auth/users/${id}`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["users"] });
       queryClient.invalidateQueries({ queryKey: ["payroll"] });
-      alert("Đã xóa tài khoản thành công!");
+      alert("Đã khóa tài khoản thành công!");
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || "Không thể xóa tài khoản này.");
+      alert(err.response?.data?.detail || "Không khóa được tài khoản này.");
     }
   });
 
   const paySalaryMutation = useMutation({
-    mutationFn: async (payload: { userId: number; amount: number; payment_method: string; notes: string }) => {
+    mutationFn: async (payload: { userId: string; amount: number; payment_method: PaymentMethod; notes: string }) => {
       const res = await api.post(`/api/v1/auth/users/${payload.userId}/pay-salary`, {
         amount: payload.amount,
         payment_method: payload.payment_method,
@@ -157,6 +186,10 @@ export default function UserManagement() {
       setErrorMessage("Vui lòng điền đầy đủ các thông tin bắt buộc.");
       return;
     }
+    if (addPassword.length < MIN_PASSWORD_LENGTH) {
+      setErrorMessage(`Mật khẩu phải có ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
+      return;
+    }
     addUserMutation.mutate({
       username: addUsername,
       password: addPassword,
@@ -180,6 +213,11 @@ export default function UserManagement() {
     e.preventDefault();
     if (!selectedUser) return;
     
+    if (editPassword.trim() && editPassword.length < MIN_PASSWORD_LENGTH) {
+      setErrorMessage(`Mật khẩu phải có ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
+      return;
+    }
+
     const payload: any = {
       full_name: editFullName,
       role: editRole,
@@ -197,7 +235,8 @@ export default function UserManagement() {
   };
 
   const handleDeleteClick = (user: any) => {
-    if (confirm(`Bạn có chắc chắn muốn xóa tài khoản "${user.username}" (${user.full_name}) không?`)) {
+    // Không xóa thật: lịch sử ca/đơn/phiếu vẫn phải truy được về người thao tác.
+    if (confirm(`Khóa tài khoản "${user.username}" (${user.full_name || "chưa đặt tên"})? Tài khoản sẽ không đăng nhập được nữa nhưng lịch sử vẫn giữ nguyên.`)) {
       deleteUserMutation.mutate(user.id);
     }
   };
@@ -205,7 +244,7 @@ export default function UserManagement() {
   const handlePayPayrollClick = (payrollItem: any) => {
     setPayingPayrollUser(payrollItem);
     setPayAmount(payrollItem.total_salary);
-    setPayNotes(`Thanh toán lương cho ${payrollItem.total_hours} giờ làm việc`);
+    setPayNotes(`Lương ${payrollItem.total_hours} giờ, kỳ ${payFrom} → ${payTo}`);
   };
 
   const handlePayPayrollSubmit = (e: React.FormEvent) => {
@@ -296,21 +335,18 @@ export default function UserManagement() {
                         <td className="p-4 text-emerald-400 font-bold font-mono">{(u.hourly_rate || 20000).toLocaleString()}đ/h</td>
                         <td className="p-4">
                           <span className={`inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg text-[10px] font-bold border ${
-                            u.role === "owner" 
-                              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" 
-                              : "bg-indigo-500/10 text-indigo-400 border-indigo-500/20"
+                            u.role === "owner" || u.role === "superadmin"
+                              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                              : u.role === "manager"
+                                ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                                : "bg-indigo-500/10 text-indigo-400 border-indigo-500/20"
                           }`}>
-                            {u.role === "owner" ? (
-                              <>
-                                <ShieldCheck className="w-3.5 h-3.5 mr-0.5" />
-                                <span>Quản trị (Owner)</span>
-                              </>
+                            {u.role === "owner" || u.role === "superadmin" ? (
+                              <ShieldCheck className="w-3.5 h-3.5 mr-0.5" />
                             ) : (
-                              <>
-                                <User className="w-3.5 h-3.5 mr-0.5" />
-                                <span>Nhân viên (Staff)</span>
-                              </>
+                              <User className="w-3.5 h-3.5 mr-0.5" />
                             )}
+                            <span>{ROLE_LABELS[u.role] || u.role}</span>
                           </span>
                         </td>
                         <td className="p-4">
@@ -334,7 +370,7 @@ export default function UserManagement() {
                             <button
                               onClick={() => handleDeleteClick(u)}
                               className="p-2 bg-rose-500/10 hover:bg-rose-500 hover:text-white text-rose-400 rounded-lg transition-colors border border-rose-500/10"
-                              title="Xóa tài khoản"
+                              title="Khóa tài khoản"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -358,7 +394,30 @@ export default function UserManagement() {
 
       {/* TAB 2: PAYROLL SUMMARY */}
       {activeSubTab === "payroll" && (
-        <div className="glass-panel border border-slate-900 rounded-2xl overflow-hidden shadow-xl">
+        <div className="space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 glass-panel border border-slate-900 rounded-2xl p-4">
+            <div className="flex items-center space-x-2 text-xs text-slate-400">
+              <Calendar className="w-4 h-4 text-slate-500" />
+              <span className="font-semibold">Kỳ tính lương</span>
+            </div>
+            <div className="flex items-center space-x-2 text-xs">
+              <input
+                type="date"
+                value={payFrom}
+                onChange={(e) => setPayFrom(e.target.value)}
+                className="bg-slate-950 border border-slate-850 rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-indigo-500 [color-scheme:dark]"
+              />
+              <span className="text-slate-600">→</span>
+              <input
+                type="date"
+                value={payTo}
+                onChange={(e) => setPayTo(e.target.value)}
+                className="bg-slate-950 border border-slate-850 rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-indigo-500 [color-scheme:dark]"
+              />
+            </div>
+          </div>
+
+          <div className="glass-panel border border-slate-900 rounded-2xl overflow-hidden shadow-xl">
           <div className="overflow-x-auto">
             {payrollLoading ? (
               <div className="flex flex-col items-center justify-center py-20 space-y-3">
@@ -406,13 +465,14 @@ export default function UserManagement() {
                   ) : (
                     <tr>
                       <td colSpan={6} className="p-8 text-center text-slate-650">
-                        Chưa có dữ liệu tính lương nào.
+                        Không có ca đã đóng nào trong kỳ này.
                       </td>
                     </tr>
                   )}
                 </tbody>
               </table>
             )}
+          </div>
           </div>
         </div>
       )}
@@ -458,7 +518,7 @@ export default function UserManagement() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-400">Mật khẩu ban đầu*</label>
+                <label className="text-xs font-semibold text-slate-400">Mật khẩu ban đầu* (tối thiểu {MIN_PASSWORD_LENGTH} ký tự)</label>
                 <input
                   type="password"
                   value={addPassword}
@@ -500,8 +560,9 @@ export default function UserManagement() {
                   onChange={(e) => setAddRole(e.target.value)}
                   className="w-full px-4 py-2.5 bg-slate-950 border border-slate-850 rounded-xl text-xs text-white focus:outline-none focus:border-indigo-500"
                 >
-                  <option value="staff">Nhân viên (Staff - chỉ bán hàng/xem kho)</option>
-                  <option value="owner">Chủ cửa hàng (Owner - Full quyền hệ thống)</option>
+                  {ROLE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
                 </select>
               </div>
 
@@ -574,7 +635,7 @@ export default function UserManagement() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-400">Mật khẩu mới (Để trống nếu giữ nguyên)</label>
+                <label className="text-xs font-semibold text-slate-400">Mật khẩu mới (để trống nếu giữ nguyên, tối thiểu {MIN_PASSWORD_LENGTH} ký tự)</label>
                 <input
                   type="password"
                   value={editPassword}
@@ -603,8 +664,9 @@ export default function UserManagement() {
                   onChange={(e) => setEditRole(e.target.value)}
                   className="w-full px-4 py-2.5 bg-slate-950 border border-slate-850 rounded-xl text-xs text-white focus:outline-none focus:border-indigo-500"
                 >
-                  <option value="staff">Nhân viên (Staff - chỉ bán hàng/xem kho)</option>
-                  <option value="owner">Chủ cửa hàng (Owner - Full quyền hệ thống)</option>
+                  {ROLE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
                 </select>
               </div>
 
@@ -702,11 +764,12 @@ export default function UserManagement() {
                 <label className="text-xs font-semibold text-slate-400">Phương thức chi tiền*</label>
                 <select
                   value={payMethod}
-                  onChange={(e) => setPayMethod(e.target.value)}
+                  onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
                   className="w-full px-4 py-2.5 bg-slate-950 border border-slate-850 rounded-xl text-xs text-white focus:outline-none focus:border-indigo-500"
                 >
-                  <option value="Chuyển khoản">Chuyển khoản ngân hàng</option>
-                  <option value="Tiền mặt">Tiền mặt két quỹ</option>
+                  {CASH_PAYMENT_METHODS.map((method) => (
+                    <option key={method} value={method}>{PAYMENT_METHOD_LABELS[method]}</option>
+                  ))}
                 </select>
               </div>
 

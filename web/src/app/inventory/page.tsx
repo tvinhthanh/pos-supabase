@@ -4,8 +4,9 @@ import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import api from "@/utils/api";
-import { 
-  Package, Import, Settings, Plus, ClipboardList, 
+import { CASH_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, type PaymentMethod } from "@/utils/enums";
+import {
+  Package, Import, Settings, Plus, ClipboardList,
   Coins, User, AlertCircle, Save, X, Edit, Trash2
 } from "lucide-react";
 
@@ -25,7 +26,7 @@ export default function Inventory() {
   const [importSupplierId, setImportSupplierId] = useState<number | "">("");
   const [importItems, setImportItems] = useState<{ ingredient_id: number; quantity: number; unit_price: number }[]>([]);
   const [importPaidAmount, setImportPaidAmount] = useState(0);
-  const [importPaymentMethod, setImportPaymentMethod] = useState("Chuyển khoản");
+  const [importPaymentMethod, setImportPaymentMethod] = useState<PaymentMethod>("bank_transfer");
 
   // Recipe edit states
   const [editingProduct, setEditingProduct] = useState<any | null>(null);
@@ -146,7 +147,7 @@ export default function Inventory() {
   // Recipe edit helpers
   const handleEditRecipeClick = (product: any) => {
     setEditingProduct(product);
-    setRecipeEdits(product.recipe.map((r: any) => ({ ingredient_id: r.ingredient_id, quantity: r.quantity })));
+    setRecipeEdits((product.recipe || []).map((r: any) => ({ ingredient_id: r.ingredient_id, quantity: r.quantity })));
   };
 
   const addRecipeIngredient = (ingredientId: number) => {
@@ -392,9 +393,10 @@ export default function Inventory() {
                     <div className="border-t border-slate-850 pt-3">
                       <label className="text-xs font-semibold text-slate-400 block mb-1.5 uppercase">Phương thức (nếu trả ngay)</label>
                       <div className="grid grid-cols-2 gap-2 text-[10px]">
-                        {["Tiền mặt", "Chuyển khoản"].map(m => (
+                        {CASH_PAYMENT_METHODS.map(m => (
                           <button
                             key={m}
+                            type="button"
                             onClick={() => setImportPaymentMethod(m)}
                             className={`py-1.5 rounded-lg border font-semibold ${
                               importPaymentMethod === m
@@ -402,7 +404,7 @@ export default function Inventory() {
                                 : "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
                             }`}
                           >
-                            {m}
+                            {PAYMENT_METHOD_LABELS[m]}
                           </button>
                         ))}
                       </div>
@@ -436,10 +438,10 @@ export default function Inventory() {
                         
                         <div className="space-y-2 mt-4">
                           <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Nguyên liệu cấu thành:</span>
-                          {product.recipe.length === 0 ? (
+                          {(product.recipe || []).length === 0 ? (
                             <span className="text-xs text-slate-500 italic block">Chưa thiết lập định lượng</span>
                           ) : (
-                            product.recipe.map((r: any) => (
+                            (product.recipe || []).map((r: any) => (
                               <div key={r.id} className="flex justify-between text-xs text-slate-400">
                                 <span>- {r.ingredient_name}</span>
                                 <span>{r.quantity} {r.ingredient_unit}</span>

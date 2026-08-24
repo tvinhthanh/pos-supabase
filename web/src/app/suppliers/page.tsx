@@ -4,19 +4,20 @@ import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import api from "@/utils/api";
-import { 
-  Users, UserCheck, Plus, Landmark, Phone, MapPin, 
+import { CASH_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, type PaymentMethod } from "@/utils/enums";
+import {
+  Users, UserCheck, Plus, Landmark, Phone, MapPin,
   Coins, X, Check, AlertCircle, Sparkles
 } from "lucide-react";
 
 export default function Suppliers() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<"supplier" | "customer">("supplier");
-  
+
   // UI modals
   const [payingSupplier, setPayingSupplier] = useState<any | null>(null);
   const [payAmount, setPayAmount] = useState(0);
-  const [payMethod, setPayMethod] = useState("Chuyển khoản");
+  const [payMethod, setPayMethod] = useState<PaymentMethod>("bank_transfer");
   
   const [showAddSupplierModal, setShowAddSupplierModal] = useState(false);
   const [supName, setSupName] = useState("");
@@ -79,7 +80,7 @@ export default function Suppliers() {
   });
 
   const payDebtMutation = useMutation({
-    mutationFn: async (payload: { supplierId: number; amount: number; payment_method: string }) => {
+    mutationFn: async (payload: { supplierId: number; amount: number; payment_method: PaymentMethod }) => {
       const res = await api.post(`/api/v1/suppliers/${payload.supplierId}/pay-debt`, {
         amount: payload.amount,
         payment_method: payload.payment_method
@@ -307,11 +308,12 @@ export default function Suppliers() {
                   <label className="text-xs font-semibold text-slate-400 block mb-1.5 uppercase">Hình thức trả nợ</label>
                   <select
                     value={payMethod}
-                    onChange={(e) => setPayMethod(e.target.value)}
+                    onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-850 rounded-xl text-sm text-white focus:outline-none"
                   >
-                    <option value="Chuyển khoản">Chuyển khoản</option>
-                    <option value="Tiền mặt">Tiền mặt</option>
+                    {CASH_PAYMENT_METHODS.map((method) => (
+                      <option key={method} value={method}>{PAYMENT_METHOD_LABELS[method]}</option>
+                    ))}
                   </select>
                 </div>
 
