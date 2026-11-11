@@ -1,3 +1,6 @@
+-- Bắt buộc UTF8: push từ terminal Windows (WIN1252) làm hỏng tiếng Việt trong hàm/dữ liệu.
+set client_encoding = 'UTF8';
+
 -- =============================================================================
 -- Thống kê bán hàng theo món / danh mục / tùy chọn (size, sốt, topping...).
 --

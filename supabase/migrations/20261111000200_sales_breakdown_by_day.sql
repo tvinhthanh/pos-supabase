@@ -1,3 +1,6 @@
+-- Bắt buộc UTF8: push từ terminal Windows (WIN1252) làm hỏng tiếng Việt trong hàm/dữ liệu.
+set client_encoding = 'UTF8';
+
 -- =============================================================================
 -- get_sales_breakdown: thêm "days" — doanh thu / số đơn / số phần / món bán
 -- chạy nhất theo từng ngày (giờ Việt Nam).
