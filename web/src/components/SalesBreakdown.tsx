@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, PieChart, UtensilsCrossed, Layers } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronRight, PieChart, UtensilsCrossed, Layers } from "lucide-react";
 
 import api from "@/utils/api";
 
@@ -10,15 +10,28 @@ interface ProductRow { product_name: string; category: string; quantity: number;
 interface CategoryRow { category: string; quantity: number; revenue: number }
 interface OptionRow { group_name: string; option_name: string; quantity: number; extra_revenue: number }
 interface ProductOptionRow extends OptionRow { product_name: string }
+interface DayRow {
+  day: string; orders: number; revenue: number; discount: number; quantity: number;
+  top_product: string | null; top_quantity: number;
+}
 interface Breakdown {
   totals: { orders: number; quantity: number; revenue: number; cost: number };
   products: ProductRow[];
   categories: CategoryRow[];
   options: OptionRow[];
   product_options: ProductOptionRow[];
+  days: DayRow[];
 }
 
-type Tab = "products" | "options" | "categories";
+type Tab = "days" | "products" | "options" | "categories";
+
+const WEEKDAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+/** "2026-11-09" → { weekday: "T2", date: "09/11" } — không qua Date(UTC) để không lệch ngày. */
+const dayLabel = (iso: string) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  const wd = new Date(y, m - 1, d).getDay();
+  return { weekday: WEEKDAYS[wd], date: `${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`, isWeekend: wd === 0 || wd === 6 };
+};
 
 const money = (v: number) => `${Math.round(Number(v) || 0).toLocaleString("vi-VN")}đ`;
 const num = (v: number) => Math.round(Number(v) || 0).toLocaleString("vi-VN");
@@ -76,8 +89,18 @@ function OptionGroupCard({ group, items, total }: { group: string; items: Option
   );
 }
 
-export default function SalesBreakdown({ startDate, endDate }: { startDate: string; endDate: string }) {
-  const [tab, setTab] = useState<Tab>("products");
+export default function SalesBreakdown({
+  startDate,
+  endDate,
+  onPickDay,
+}: {
+  startDate: string;
+  endDate: string;
+  /** Bấm 1 ngày trong tab "Theo ngày" → trang báo cáo lọc riêng ngày đó. */
+  onPickDay?: (day: string) => void;
+}) {
+  const singleDay = startDate === endDate;
+  const [tab, setTab] = useState<Tab>(singleDay ? "products" : "days");
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const { data, isLoading, error } = useQuery<Breakdown>({
@@ -103,9 +126,14 @@ export default function SalesBreakdown({ startDate, endDate }: { startDate: stri
 
   const totals = data?.totals || { orders: 0, quantity: 0, revenue: 0, cost: 0 };
   const maxProductQty = Math.max(1, ...(data?.products || []).map((p) => Number(p.quantity)));
+  const days = data?.days || [];
+  const maxDayRevenue = Math.max(1, ...days.map((d) => Number(d.revenue)));
+  const daysRevenue = days.reduce((s, d) => s + Number(d.revenue), 0);
+  const bestDay = days.reduce<DayRow | null>((best, d) => (!best || d.revenue > best.revenue ? d : best), null);
 
-  // short: nhãn gọn cho điện thoại để 3 tab vừa một hàng
+  // short: nhãn gọn cho điện thoại để các tab vừa một hàng
   const tabs: { key: Tab; label: string; short: string; icon: React.ElementType }[] = [
+    { key: "days", label: "Theo ngày", short: "Ngày", icon: CalendarDays },
     { key: "products", label: "Theo món", short: "Món", icon: UtensilsCrossed },
     { key: "options", label: "Theo sốt / size", short: "Sốt/size", icon: Layers },
     { key: "categories", label: "Danh mục", short: "Danh mục", icon: PieChart },
@@ -116,7 +144,11 @@ export default function SalesBreakdown({ startDate, endDate }: { startDate: stri
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-bold text-slate-400 uppercase tracking-wider">Thống kê bán hàng</h3>
-          <p className="text-xs text-slate-500 mt-0.5">Món nào bán chạy, sốt và size nào được chọn nhiều trong kỳ đã chọn.</p>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {singleDay
+              ? `Ngày ${dayLabel(startDate).weekday} ${dayLabel(startDate).date}: món nào bán chạy, bao nhiêu phần, sốt và size nào được chọn.`
+              : "Doanh thu từng ngày, món bán chạy, sốt và size được chọn nhiều trong kỳ đã chọn."}
+          </p>
         </div>
         <div role="tablist" className="flex w-full md:w-auto gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl self-start">
           {tabs.map(({ key, label, short, icon: Icon }) => (
@@ -129,7 +161,7 @@ export default function SalesBreakdown({ startDate, endDate }: { startDate: stri
                 tab === key ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <Icon className="hidden sm:block w-3.5 h-3.5 shrink-0" />
               <span className="sm:hidden">{short}</span>
               <span className="hidden sm:inline">{label}</span>
             </button>
@@ -158,6 +190,72 @@ export default function SalesBreakdown({ startDate, endDate }: { startDate: stri
       )}
       {data && totals.quantity === 0 && (
         <p className="text-xs text-slate-500 py-6 text-center">Chưa có món nào được bán trong khoảng ngày này.</p>
+      )}
+
+      {data && totals.quantity > 0 && tab === "days" && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-xl border border-slate-850 bg-slate-900/40">
+              <span className="text-[10px] text-slate-500 font-semibold block uppercase">Trung bình / ngày ({days.length} ngày)</span>
+              <span className="text-sm font-bold text-slate-100 block mt-1">{money(days.length ? daysRevenue / days.length : 0)}</span>
+            </div>
+            <div className="p-3 rounded-xl border border-slate-850 bg-slate-900/40">
+              <span className="text-[10px] text-slate-500 font-semibold block uppercase">Ngày cao nhất</span>
+              <span className="text-sm font-bold text-slate-100 block mt-1">
+                {bestDay ? `${dayLabel(bestDay.day).weekday} ${dayLabel(bestDay.day).date} · ${money(bestDay.revenue)}` : "—"}
+              </span>
+            </div>
+          </div>
+          <div className="overflow-x-auto -mx-2">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-[10px] uppercase text-slate-500 border-b border-slate-800">
+                  <th className="text-left font-semibold py-2 px-2">Ngày</th>
+                  <th className="text-right font-semibold py-2 px-2">Đơn</th>
+                  <th className="text-right font-semibold py-2 px-2">Phần</th>
+                  <th className="text-right font-semibold py-2 px-2">Doanh thu</th>
+                  <th className="text-left font-semibold py-2 px-2 hidden sm:table-cell">Bán chạy nhất</th>
+                </tr>
+              </thead>
+              <tbody>
+                {days.map((d) => {
+                  const label = dayLabel(d.day);
+                  const empty = d.orders === 0;
+                  return (
+                    <tr
+                      key={d.day}
+                      onClick={() => { if (!empty && onPickDay) { onPickDay(d.day); setTab("products"); } }}
+                      className={`border-b border-slate-850 ${empty ? "opacity-45" : onPickDay ? "cursor-pointer hover:bg-slate-850/50" : ""}`}
+                      title={empty ? undefined : "Xem chi tiết món bán trong ngày này"}
+                    >
+                      <td className="py-2.5 px-2 whitespace-nowrap">
+                        <span className={`inline-block w-7 font-bold ${label.isWeekend ? "text-rose-500" : "text-slate-400"}`}>{label.weekday}</span>
+                        <span className="font-semibold text-slate-200">{label.date}</span>
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-slate-300">{num(d.orders)}</td>
+                      <td className="py-2.5 px-2 text-right text-slate-300">{num(d.quantity)}</td>
+                      <td className="py-2.5 px-2 text-right">
+                        <span className="font-bold text-slate-100 whitespace-nowrap">{money(d.revenue)}</span>
+                        <div className="mt-1 ml-auto w-24 max-w-full"><Bar value={(d.revenue / maxDayRevenue) * 100} /></div>
+                        {d.top_product && (
+                          <span className="sm:hidden mt-1 block text-[10px] text-slate-500 truncate">
+                            {d.top_product} ×{num(d.top_quantity)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2 hidden sm:table-cell text-slate-300">
+                        {d.top_product ? <><span className="font-semibold">{d.top_product}</span> <span className="text-slate-500">×{num(d.top_quantity)}</span></> : "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-[10px] text-slate-500 px-1">
+            Doanh thu ngày là số tiền khách trả (sau giảm giá). Bấm vào một ngày để xem món bán trong ngày đó.
+          </p>
+        </div>
       )}
 
       {data && totals.quantity > 0 && tab === "products" && (

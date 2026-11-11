@@ -18,6 +18,22 @@ const ENABLE_AI_REPORT_TOOLS = false;
 const toDateInput = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
+/** Các khoảng ngày chọn nhanh (theo giờ máy, tức giờ VN tại quán). */
+function quickRanges() {
+  const today = new Date();
+  const shift = (days: number) => { const d = new Date(today); d.setDate(d.getDate() + days); return d; };
+  const firstOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+  const firstOfLastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  const lastOfLastMonth = new Date(today.getFullYear(), today.getMonth(), 0);
+  return [
+    { label: "Hôm nay", from: toDateInput(today), to: toDateInput(today) },
+    { label: "Hôm qua", from: toDateInput(shift(-1)), to: toDateInput(shift(-1)) },
+    { label: "7 ngày", from: toDateInput(shift(-6)), to: toDateInput(today) },
+    { label: "Tháng này", from: toDateInput(firstOfMonth), to: toDateInput(today) },
+    { label: "Tháng trước", from: toDateInput(firstOfLastMonth), to: toDateInput(lastOfLastMonth) },
+  ];
+}
+
 export default function Reports() {
   const queryClient = useQueryClient();
   const [startDate, setStartDate] = useState(
@@ -150,6 +166,25 @@ export default function Reports() {
               </div>
 
               {/* Date Filters */}
+              <div className="flex flex-col items-stretch md:items-end gap-2 w-full md:w-auto">
+              <div className="flex flex-wrap gap-1.5 md:justify-end">
+                {quickRanges().map((r) => {
+                  const active = startDate === r.from && endDate === r.to;
+                  return (
+                    <button
+                      key={r.label}
+                      onClick={() => { setStartDate(r.from); setEndDate(r.to); }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                        active
+                          ? "bg-indigo-600 border-indigo-600 text-white"
+                          : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {r.label}
+                    </button>
+                  );
+                })}
+              </div>
               <div className="flex items-center space-x-2 bg-slate-900 border border-slate-800 p-2 rounded-xl text-xs">
                 <Calendar className="w-4 h-4 text-slate-500" />
                 <input 
@@ -171,6 +206,7 @@ export default function Reports() {
                 >
                   Lọc
                 </button>
+              </div>
               </div>
             </div>
 
@@ -227,7 +263,18 @@ export default function Reports() {
             )}
 
             {/* Thống kê món / sốt / size / danh mục */}
-            <SalesBreakdown startDate={startDate} endDate={endDate} />
+            <div id="sales-breakdown" className="scroll-mt-20">
+              <SalesBreakdown
+                key={startDate === endDate ? "single-day" : "range"}
+                startDate={startDate}
+                endDate={endDate}
+                onPickDay={(day) => {
+                  setStartDate(day);
+                  setEndDate(day);
+                  document.getElementById("sales-breakdown")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+              />
+            </div>
 
             {/* AI Advisor Modules (Celery Workers) */}
             {ENABLE_AI_REPORT_TOOLS && (

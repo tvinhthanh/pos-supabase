@@ -5,7 +5,7 @@ begin;
 
 set search_path = public, extensions, app;
 
-select extensions.plan(25);
+select extensions.plan(26);
 
 -- ---------------------------------------------------------------------------
 -- Dữ liệu: cửa hàng riêng cho test, user owner, ca đang mở
@@ -251,6 +251,12 @@ select is(
      from jsonb_array_elements(public.get_sales_breakdown((select branch_id from t_ctx), null, null)->'options') o
     where o->>'group_name' = 'Size' and o->>'option_name' = 'L'),
   2, 'get_sales_breakdown: đếm số phần theo tùy chọn (Size L × 2)'
+);
+
+select is(
+  (select sum((d->>'revenue')::bigint)::bigint
+     from jsonb_array_elements(public.get_sales_breakdown((select branch_id from t_ctx), null, null)->'days') d),
+  82000::bigint, 'get_sales_breakdown: tổng doanh thu các ngày = doanh thu đơn'
 );
 
 -- ---------------------------------------------------------------------------

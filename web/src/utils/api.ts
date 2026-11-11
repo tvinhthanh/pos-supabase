@@ -723,6 +723,12 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
         option_name: normalizeVietnameseText(r.option_name),
         quantity: n(r.quantity), extra_revenue: n(r.extra_revenue),
       })),
+      days: (data?.days || []).map((r: any) => ({
+        day: String(r.day),
+        orders: n(r.orders), revenue: n(r.revenue), discount: n(r.discount), quantity: n(r.quantity),
+        top_product: r.top_product ? normalizeVietnameseText(r.top_product) : null,
+        top_quantity: n(r.top_quantity),
+      })),
       product_options: (data?.product_options || []).map((r: any) => ({
         ...r,
         product_name: normalizeVietnameseText(r.product_name),
