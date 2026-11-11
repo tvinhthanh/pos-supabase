@@ -279,3 +279,16 @@ begin
   raise notice 'Bootstrap complete: organization_id=%, branch_id=%, owner_user_id=%',
     v_org_id, v_branch_id, v_owner_user_id;
 end $$;
+
+-- GoTrue đọc các cột token này thành string và trả 500 ("converting NULL to
+-- string is unsupported") khi chúng NULL → tài khoản demo không đăng nhập được.
+update auth.users
+   set confirmation_token         = coalesce(confirmation_token, ''),
+       recovery_token             = coalesce(recovery_token, ''),
+       email_change_token_new     = coalesce(email_change_token_new, ''),
+       email_change_token_current = coalesce(email_change_token_current, ''),
+       email_change               = coalesce(email_change, ''),
+       phone_change               = coalesce(phone_change, ''),
+       phone_change_token         = coalesce(phone_change_token, ''),
+       reauthentication_token     = coalesce(reauthentication_token, '')
+ where email in ('owner@pos.local', 'staff@pos.local', 'superadmin@pos.local');
