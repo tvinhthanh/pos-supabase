@@ -782,7 +782,9 @@ function POSContent() {
             </div>
 
             {/* Product Cards Grid */}
-            <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 pb-28 lg:pb-8">
+            {/* auto-rows-max: hàng cao đúng bằng thẻ. Không có nó, lưới bị giới hạn
+                chiều cao sẽ nén các hàng (thẻ overflow-hidden có min-height 0) → thẻ đè nhau */}
+            <div className="flex-1 overflow-y-auto pr-1 grid auto-rows-max content-start grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 pb-28 lg:pb-8">
               {filteredProducts?.map((product: any) => (
                 <div 
                   key={product.id}
@@ -957,7 +959,7 @@ function POSContent() {
               <Ticket className="w-4.5 h-4.5 text-indigo-400 mr-1.5" />
               Sơ đồ bàn (Gọi món tại bàn)
             </h3>
-            <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="flex-1 overflow-y-auto pr-1 grid auto-rows-max content-start grid-cols-2 md:grid-cols-4 gap-4">
               {tables.map((table: any) => (
                 <div 
                   key={table.id}
