@@ -9,7 +9,6 @@ export default function TablesPage() {
   const queryClient = useQueryClient();
   const [newAreaName, setNewAreaName] = useState("");
   const [newTableName, setNewTableName] = useState("");
-  const [selectedAreaId, setSelectedAreaId] = useState<number | null>(null);
 
   const { data: areas = [] } = useQuery({
     queryKey: ["areas"],
@@ -18,6 +17,11 @@ export default function TablesPage() {
       return res.data;
     }
   });
+
+  // Khu vực đang xem: người dùng chọn, mặc định khu vực đầu tiên (không bắt chọn tay)
+  const [pickedAreaId, setSelectedAreaId] = useState<number | null>(null);
+  const activeAreaId: number | null =
+    pickedAreaId && areas.some((a: any) => a.id === pickedAreaId) ? pickedAreaId : areas[0]?.id ?? null;
 
   const { data: tables = [] } = useQuery({
     queryKey: ["tables"],
@@ -40,8 +44,8 @@ export default function TablesPage() {
 
   const createTableMutation = useMutation({
     mutationFn: async () => {
-      if (!selectedAreaId) return;
-      const res = await api.post("/api/v1/tables/tables", { name: newTableName, area_id: selectedAreaId });
+      if (!activeAreaId) return;
+      const res = await api.post("/api/v1/tables/tables", { name: newTableName, area_id: activeAreaId });
       return res.data;
     },
     onSuccess: () => {
@@ -79,7 +83,7 @@ export default function TablesPage() {
                     key={area.id}
                     onClick={() => setSelectedAreaId(area.id)}
                     className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-semibold transition-all ${
-                      selectedAreaId === area.id 
+                      activeAreaId === area.id 
                         ? "bg-indigo-500 text-white shadow-lg shadow-indigo-500/20" 
                         : "bg-slate-950/50 text-slate-400 hover:bg-slate-800 hover:text-slate-200 border border-slate-800"
                     }`}
@@ -99,12 +103,13 @@ export default function TablesPage() {
                     value={newAreaName}
                     onChange={(e) => setNewAreaName(e.target.value)}
                     placeholder="Tên khu vực mới..."
-                    className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
+                    className="flex-1 min-w-0 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
                   />
                   <button 
                     onClick={() => createAreaMutation.mutate()}
                     disabled={!newAreaName.trim()}
-                    className="p-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl disabled:bg-slate-800 transition-colors"
+                    aria-label="Thêm khu vực"
+                    className="shrink-0 p-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl disabled:opacity-40 transition-colors"
                   >
                     <Plus className="w-5 h-5" />
                   </button>
@@ -115,11 +120,11 @@ export default function TablesPage() {
 
           {/* Tables Grid */}
           <div className="lg:col-span-3 space-y-6">
-            {selectedAreaId ? (
+            {activeAreaId ? (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl min-h-[500px]">
                 <div className="flex justify-between items-center mb-6 pb-4 border-b border-slate-800">
                   <h2 className="text-xl font-bold text-slate-200">
-                    Danh sách Bàn - {areas.find((a: any) => a.id === selectedAreaId)?.name}
+                    Danh sách Bàn - {areas.find((a: any) => a.id === activeAreaId)?.name}
                   </h2>
                   <div className="flex space-x-2">
                     <input
@@ -141,7 +146,7 @@ export default function TablesPage() {
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                  {tables.filter((t: any) => t.area_id === selectedAreaId).map((table: any) => (
+                  {tables.filter((t: any) => t.area_id === activeAreaId).map((table: any) => (
                     <div key={table.id} className="relative group bg-slate-950 border border-slate-800 hover:border-indigo-500/50 p-6 rounded-2xl flex flex-col items-center justify-center transition-all cursor-pointer">
                       <SquareSquare className="w-10 h-10 text-slate-600 group-hover:text-indigo-400 mb-3 transition-colors" />
                       <span className="font-bold text-slate-300">{table.name}</span>
@@ -150,7 +155,7 @@ export default function TablesPage() {
                       </button>
                     </div>
                   ))}
-                  {tables.filter((t: any) => t.area_id === selectedAreaId).length === 0 && (
+                  {tables.filter((t: any) => t.area_id === activeAreaId).length === 0 && (
                     <div className="col-span-full py-12 text-center text-slate-500 border-2 border-dashed border-slate-800 rounded-2xl">
                       Khu vực này chưa có bàn nào.
                     </div>
