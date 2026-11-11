@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard, ShoppingCart, Package, DollarSign,
   Users, BarChart3, LogOut, Coffee, ShieldCheck, User, X,
-  Map, History, Megaphone, Scale, Store
+  Map, History, Megaphone, Scale, Store, UtensilsCrossed
 } from "lucide-react";
 import api, { supabase } from "@/utils/api";
 
@@ -60,6 +60,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
       title: "Bán hàng & Kho",
       items: [
         { name: "POS Bán hàng", path: "/pos", icon: ShoppingCart },
+        { name: "Thực đơn & Tùy chọn", path: "/menu", icon: UtensilsCrossed },
         { name: "Kho & Định lượng", path: "/inventory", icon: Package },
         { name: "Điều chỉnh kho", path: "/inventory/adjustments", icon: Scale },
       ]
