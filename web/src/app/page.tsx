@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import api from "@/utils/api";
+import { getSalesSummary } from "@/utils/rpc";
 import { 
   TrendingUp, TrendingDown, DollarSign, Package, 
   AlertTriangle, CheckCircle2, ChevronRight, Award
@@ -70,13 +71,17 @@ export default function Dashboard() {
     enabled: isEnabled
   });
 
-  // 4. Fetch lịch sử đơn hàng để phân tích biểu đồ & sản phẩm bán chạy
-  const { data: orders } = useQuery({
-    queryKey: ["orders"],
-    queryFn: async () => {
-      const res = await api.get("/api/v1/pos/orders");
-      return res.data;
-    },
+  // 4. Doanh thu 7 ngày + món bán chạy: tính ở DB (get_sales_breakdown) trên
+  // TOÀN BỘ đơn trong kỳ. Trước đây tính trên 50 đơn gần nhất nên sai khi quán
+  // bán nhiều hơn 50 đơn/tuần.
+  const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+  const weekStartKey = toDateInput(weekStart);
+  const { data: sales } = useQuery({
+    queryKey: ["dashboardSales", weekStartKey],
+    queryFn: () => getSalesSummary(
+      new Date(`${weekStartKey}T00:00:00`).toISOString(),
+      new Date(`${toDateInput(now)}T23:59:59.999`).toISOString(),
+    ),
     enabled: isEnabled
   });
 
@@ -88,48 +93,19 @@ export default function Dashboard() {
     );
   }
 
-  // Xử lý dữ liệu biểu đồ doanh số (7 ngày gần nhất)
-  const getChartData = () => {
-    if (!orders || orders.length === 0) return [];
-    
-    const last7Days = Array.from({ length: 7 }, (_, i) => {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      return toDateInput(d);
-    }).reverse();
-
-    return last7Days.map(dateStr => {
-      // o.date là timestamptz (UTC); phải quy về ngày địa phương, nếu không đơn
-      // bán sau nửa đêm giờ VN bị đẩy về hôm trước.
-      const dayOrders = orders.filter((o: any) => o.date && toDateInput(new Date(o.date)) === dateStr);
-      const total = dayOrders.reduce((sum: number, o: any) => sum + Number(o.final_amount || 0), 0);
-      const dateObj = new Date(dateStr);
+  // Biểu đồ 7 ngày: DB trả đủ từng ngày (kể cả ngày không bán), cũ → mới
+  const getChartData = () =>
+    [...(sales?.days || [])].reverse().map((d) => {
+      const [y, m, day] = d.day.split("-").map(Number);
       return {
-        name: dateObj.toLocaleDateString("vi-VN", { weekday: "short", day: "numeric" }),
-        DoanhThu: total
+        name: new Date(y, m - 1, day).toLocaleDateString("vi-VN", { weekday: "short", day: "numeric" }),
+        DoanhThu: d.revenue,
       };
     });
-  };
 
-  // Tính sản phẩm bán chạy nhất (Top Products)
-  const getTopProducts = () => {
-    if (!orders) return [];
-    const productCounts: Record<string, { qty: number; name: string; revenue: number }> = {};
-    
-    orders.forEach((o: any) => {
-      (o.items || []).forEach((item: any) => {
-        if (!productCounts[item.product_name]) {
-          productCounts[item.product_name] = { qty: 0, name: item.product_name, revenue: 0 };
-        }
-        productCounts[item.product_name].qty += Number(item.quantity || 0);
-        productCounts[item.product_name].revenue += Number(item.price || 0) * Number(item.quantity || 0);
-      });
-    });
-
-    return Object.values(productCounts)
-      .sort((a, b) => b.qty - a.qty)
-      .slice(0, 4);
-  };
+  // Top 4 món bán chạy 7 ngày (theo số phần)
+  const getTopProducts = () =>
+    (sales?.products || []).slice(0, 4).map((p) => ({ name: p.product_name, qty: p.quantity, revenue: p.revenue }));
 
   const chartData = getChartData();
   const topProducts = getTopProducts();
@@ -305,7 +281,7 @@ export default function Dashboard() {
                 <div className="glass-panel p-6 rounded-2xl">
                   <h3 className="text-lg font-bold text-slate-100 flex items-center space-x-2">
                     <Award className="w-5 h-5 text-indigo-400" />
-                    <span>Top Bán Chạy</span>
+                    <span>Top bán chạy 7 ngày</span>
                   </h3>
                   <div className="mt-4 space-y-3">
                     {topProducts.length === 0 ? (
@@ -320,7 +296,7 @@ export default function Dashboard() {
                             <span className="text-sm font-semibold text-slate-300 truncate max-w-[150px]">{prod.name}</span>
                           </div>
                           <div className="text-right">
-                            <span className="text-xs font-bold text-slate-200 block">{prod.qty} cốc/món</span>
+                            <span className="text-xs font-bold text-slate-200 block">{prod.qty} phần</span>
                             <span className="text-[10px] text-slate-500 mt-0.5">{money(prod.revenue)}đ</span>
                           </div>
                         </div>

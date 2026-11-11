@@ -40,6 +40,8 @@ export default function Header({ onMenuToggle }: HeaderProps) {
         return "Báo cáo & Thuế";
       case "/menu":
         return "Thực đơn & Tùy chọn";
+      case "/settings":
+        return "Thông tin quán";
       case "/users":
         return "Nhân viên";
       case "/tables":
@@ -75,8 +77,6 @@ export default function Header({ onMenuToggle }: HeaderProps) {
 
         {/* Breadcrumb / Title */}
         <div className="flex items-center space-x-2 text-sm font-medium">
-          <span className="text-slate-500">Melio</span>
-          <span className="text-slate-700">/</span>
           <span className="text-slate-200 font-semibold">{getPageTitle()}</span>
         </div>
       </div>

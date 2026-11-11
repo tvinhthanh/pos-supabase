@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Check, Printer, X } from "lucide-react";
 import { normalizeVietnameseText } from "@/utils/text";
+import { BranchProfile, getBranchProfile } from "@/utils/rpc";
 
 interface ReceiptItem {
   product_name: string;
@@ -10,7 +12,7 @@ interface ReceiptItem {
   price: number;
 }
 
-interface ReceiptData {
+export interface ReceiptData {
   id: number;
   date: string;
   customer_name?: string;
@@ -27,17 +29,31 @@ interface ReceiptModalProps {
   order: ReceiptData | null;
 }
 
-const STORE_INFO = {
-  name: "OK, BÉE!",
-  tagline: "GÀ RÁN · ĂN VẶT",
-  address: "13/4, tổ 8, Ấp Tiền Lân, Bà Điểm, Hóc Môn",
-  landmark: "(Ngã 4 Bà Điểm - Hóc Môn)",
-  phone: "0793 833 936",
-  // Đặt file logo tại web/public/brand/logo.png. Thiếu file thì bill tự ẩn logo.
-  logo: "/brand/logo.png",
-  thanks: ["Chúc quý khách ngon miệng", "và có trải nghiệm tuyệt vời!"],
-  slogan: "Ăn là ghiền!",
-};
+/** Thông tin quán in trên bill — lấy từ trang "Thông tin quán" (bảng branches). */
+export interface ReceiptStore {
+  name: string;
+  tagline: string;
+  address: string;
+  landmark: string;
+  phone: string;
+  logo: string;
+  thanks: string[];
+  slogan: string;
+}
+
+export function receiptStoreInfo(p?: Partial<BranchProfile> & { organization_name?: string }): ReceiptStore {
+  const footer = (p?.receipt_footer || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return {
+    name: p?.receipt_name || p?.organization_name || "",
+    tagline: p?.receipt_tagline || "",
+    address: p?.address || "",
+    landmark: p?.receipt_landmark || "",
+    phone: p?.phone || "",
+    logo: p?.logo_url || "",
+    thanks: footer.length ? footer : ["Cảm ơn quý khách. Hẹn gặp lại!"],
+    slogan: p?.receipt_slogan || "",
+  };
+}
 
 const money = (value: number) => `${Math.round(Number(value) || 0).toLocaleString("vi-VN")}đ`;
 
@@ -59,7 +75,7 @@ const formatDate = (value: string) => {
  * CSS dùng chung cho xem trước và bản in (khổ giấy nhiệt 80mm).
  * Mọi class có tiền tố .rc- và chỉ có hiệu lực trong .rc → không đụng Tailwind.
  */
-const RECEIPT_CSS = `
+export const RECEIPT_CSS = `
 .rc { width: 72mm; max-width: 100%; margin: 0 auto; background: #fff; color: #000;
   font-family: "Segoe UI", Roboto, Arial, sans-serif; font-size: 12px; line-height: 1.35; }
 .rc * { box-sizing: border-box; }
@@ -85,7 +101,7 @@ const RECEIPT_CSS = `
 .rc-slogan { font-size: 13px; font-weight: 800; margin-top: 6px; }
 `;
 
-function buildReceiptHtml(order: ReceiptData) {
+export function buildReceiptHtml(order: ReceiptData, store: ReceiptStore) {
   const items = order.items
     .map((item) => {
       const name = escapeHtml(normalizeVietnameseText(item.product_name));
@@ -105,16 +121,24 @@ function buildReceiptHtml(order: ReceiptData) {
       ? `<div class="rc-row"><span>Giảm giá</span><span>-${money(order.discount_amount)}</span></div>`
       : "";
 
+  // Dòng nào để trống trong cài đặt thì bỏ hẳn, không in dòng rỗng
+  const line = (cls: string, text: string) => (text ? `<p class="${cls}">${escapeHtml(text)}</p>` : "");
+  const logo = /^(https:\/\/|\/)/i.test(store.logo)
+    ? `<img class="rc-logo" src="${escapeHtml(store.logo)}" alt="" onerror="this.style.display='none'" />`
+    : "";
+  const header = `
+      <div class="rc-center">
+        ${logo}
+        ${line("rc-name", store.name)}
+        ${line("rc-tag", store.tagline)}
+        ${line("rc-muted", store.address)}
+        ${line("rc-muted", store.landmark)}
+        ${store.phone ? `<p class="rc-muted">Hotline: <b>${escapeHtml(store.phone)}</b></p>` : ""}
+      </div>`;
+
   return `
     <div class="rc">
-      <div class="rc-center">
-        <img class="rc-logo" src="${STORE_INFO.logo}" alt="" onerror="this.style.display='none'" />
-        <p class="rc-name">${escapeHtml(STORE_INFO.name)}</p>
-        <p class="rc-tag">${escapeHtml(STORE_INFO.tagline)}</p>
-        <p class="rc-muted">${escapeHtml(STORE_INFO.address)}</p>
-        <p class="rc-muted">${escapeHtml(STORE_INFO.landmark)}</p>
-        <p class="rc-muted">Hotline: <b>${escapeHtml(STORE_INFO.phone)}</b></p>
-      </div>
+      ${header}
 
       <hr class="rc-hr" />
       <p class="rc-title rc-center">HÓA ĐƠN BÁN HÀNG</p>
@@ -138,14 +162,15 @@ function buildReceiptHtml(order: ReceiptData) {
       <hr class="rc-hr2" />
 
       <div class="rc-center">
-        ${STORE_INFO.thanks.map((line) => `<p class="rc-thanks">${escapeHtml(line)}</p>`).join("")}
-        <p class="rc-slogan">${escapeHtml(STORE_INFO.slogan)} ♥</p>
+        ${store.thanks.map((line) => `<p class="rc-thanks">${escapeHtml(line)}</p>`).join("")}
+        ${store.slogan ? `<p class="rc-slogan">${escapeHtml(store.slogan)} ♥</p>` : ""}
       </div>
     </div>`;
 }
 
 export default function ReceiptModal({ isOpen, onClose, order }: ReceiptModalProps) {
-  const html = useMemo(() => (order ? buildReceiptHtml(order) : ""), [order]);
+  const { data: profile } = useQuery({ queryKey: ["branchProfile"], queryFn: getBranchProfile, enabled: isOpen });
+  const html = useMemo(() => (order ? buildReceiptHtml(order, receiptStoreInfo(profile)) : ""), [order, profile]);
 
   if (!isOpen || !order) return null;
 

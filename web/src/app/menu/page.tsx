@@ -2,9 +2,11 @@
 
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ChevronDown, Edit, Layers, Plus, Save, Trash2, UtensilsCrossed, X } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, Edit, Layers, Plus, Save, Tag, Trash2, UtensilsCrossed, X } from "lucide-react";
 
 import api from "@/utils/api";
+import { toast } from "@/components/Toaster";
+import { changeProductPrice, listPriceRequests, resolvePriceRequest } from "@/utils/rpc";
 import { groupRuleLabel } from "@/utils/productOptions";
 
 // ---------------------------------------------------------------------------
@@ -67,6 +69,44 @@ export default function MenuOptionsPage() {
   const [newProduct, setNewProduct] = useState({ name: "", price: 0, category: "" });
   const [productError, setProductError] = useState("");
   const [openRecipeKey, setOpenRecipeKey] = useState<string | null>(null);
+  const [priceEdit, setPriceEdit] = useState<{ id: number; name: string; oldPrice: number; price: number; reason: string } | null>(null);
+  const [priceError, setPriceError] = useState("");
+
+  const { data: me } = useQuery({
+    queryKey: ["currentUser"],
+    queryFn: async () => (await api.get("/api/v1/auth/me")).data,
+  });
+  const isOwner = me?.role === "owner" || me?.role === "superadmin";
+  const canManagePrice = isOwner || me?.role === "manager";
+
+  // Yêu cầu đổi giá do quản lý gửi, chờ chủ quán duyệt
+  const { data: priceRequests = [] } = useQuery({
+    queryKey: ["priceRequests"],
+    queryFn: listPriceRequests,
+    enabled: canManagePrice,
+  });
+
+  const changePriceMutation = useMutation({
+    mutationFn: (p: { id: number; price: number; reason: string }) => changeProductPrice(p.id, p.price, p.reason),
+    onSuccess: (result) => {
+      setPriceEdit(null);
+      setPriceError("");
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["priceRequests"] });
+      toast.success(result.applied ? "Đã đổi giá món." : "Đã gửi yêu cầu đổi giá, chờ chủ quán duyệt.");
+    },
+    onError: (err: any) => setPriceError(errorMessage(err, "Đổi giá thất bại.")),
+  });
+
+  const resolveMutation = useMutation({
+    mutationFn: (p: { id: number; approved: boolean }) => resolvePriceRequest(p.id, p.approved),
+    onSuccess: (_d, p) => {
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["priceRequests"] });
+      toast.success(p.approved ? "Đã duyệt, giá mới đã áp dụng." : "Đã từ chối yêu cầu đổi giá.");
+    },
+    onError: (err: any) => toast.error(errorMessage(err, "Xử lý yêu cầu thất bại.")),
+  });
 
   const { data: products = [] } = useQuery({
     queryKey: ["products"],
@@ -399,7 +439,23 @@ export default function MenuOptionsPage() {
                 <tr key={product.id}>
                   <td className="px-5 py-3 font-semibold text-slate-200">{product.name}</td>
                   <td className="px-5 py-3 text-slate-400">{product.category}</td>
-                  <td className="px-5 py-3 text-right font-mono font-semibold text-emerald-400">{money(product.price)}</td>
+                  <td className="px-5 py-3 text-right">
+                    <div className="flex items-center justify-end gap-2">
+                      <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">{money(product.price)}</span>
+                      {canManagePrice && (
+                        <button
+                          onClick={() => {
+                            setPriceError("");
+                            setPriceEdit({ id: product.id, name: product.name, oldPrice: Number(product.price), price: Number(product.price), reason: "" });
+                          }}
+                          className="flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:border-indigo-500 hover:text-indigo-500"
+                          aria-label={`Đổi giá ${product.name}`}
+                        >
+                          <Tag className="h-3 w-3" /> Đổi giá
+                        </button>
+                      )}
+                    </div>
+                  </td>
                   <td className="px-5 py-3">
                     <div className="flex flex-wrap gap-1.5">
                       {(product.option_groups || []).length === 0 ? (
@@ -421,9 +477,119 @@ export default function MenuOptionsPage() {
           </table>
         </div>
         <p className="mt-2 text-[11px] text-slate-500">
-          Đổi giá gốc của món vẫn phải qua yêu cầu duyệt giá. Định lượng nguyên liệu của món sửa ở trang Kho &amp; Định lượng.
+          {isOwner
+            ? "Chủ quán đổi giá là áp dụng ngay (có lưu lịch sử giá). Quản lý đổi giá sẽ chờ chủ quán duyệt."
+            : "Đổi giá sẽ gửi yêu cầu để chủ quán duyệt."}{" "}
+          Định lượng nguyên liệu của món sửa ở trang Kho &amp; Định lượng.
         </p>
       </section>
+
+      {/* YÊU CẦU ĐỔI GIÁ CHỜ DUYỆT */}
+      {canManagePrice && priceRequests.length > 0 && (
+        <section>
+          <h2 className="mb-3 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-400">
+            <Tag className="h-4 w-4" /> Yêu cầu đổi giá chờ duyệt ({priceRequests.length})
+          </h2>
+          <div className="space-y-2">
+            {priceRequests.map((r) => (
+              <div key={r.id} className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-xs">
+                <div className="min-w-0">
+                  <p className="font-semibold text-slate-200">
+                    {r.product_name}: <span className="text-slate-500 line-through">{money(r.old_price)}</span>{" "}
+                    → <span className="text-emerald-600 dark:text-emerald-400">{money(r.new_price)}</span>
+                  </p>
+                  <p className="mt-0.5 text-slate-500">
+                    {r.requested_by || "Quản lý"} · {new Date(r.created_at).toLocaleString("vi-VN")}
+                    {r.reason ? ` · ${r.reason}` : ""}
+                  </p>
+                </div>
+                {isOwner ? (
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => resolveMutation.mutate({ id: r.id, approved: false })}
+                      disabled={resolveMutation.isPending}
+                      className="rounded-lg border border-slate-800 px-3 py-1.5 font-semibold text-slate-300 hover:border-rose-500 hover:text-rose-500"
+                    >
+                      Từ chối
+                    </button>
+                    <button
+                      onClick={() => resolveMutation.mutate({ id: r.id, approved: true })}
+                      disabled={resolveMutation.isPending}
+                      className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500"
+                    >
+                      <Check className="h-3.5 w-3.5" /> Duyệt
+                    </button>
+                  </div>
+                ) : (
+                  <span className="rounded-lg bg-amber-50 px-2.5 py-1 font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">Chờ chủ quán duyệt</span>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* MODAL: ĐỔI GIÁ */}
+      {priceEdit && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/80 backdrop-blur-sm sm:items-center sm:p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!(priceEdit.price >= 0) || priceEdit.price === priceEdit.oldPrice) {
+                setPriceError("Nhập giá mới khác giá hiện tại.");
+                return;
+              }
+              changePriceMutation.mutate({ id: priceEdit.id, price: priceEdit.price, reason: priceEdit.reason });
+            }}
+            className="w-full max-w-sm space-y-4 rounded-t-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl sm:rounded-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-100">Đổi giá món</h3>
+                <p className="text-xs text-slate-500">{priceEdit.name} · đang bán {money(priceEdit.oldPrice)}</p>
+              </div>
+              <button type="button" onClick={() => setPriceEdit(null)} className="text-slate-500 hover:text-slate-200" aria-label="Đóng">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-500" htmlFor="new-price">Giá mới (đ)</label>
+              <input
+                id="new-price"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1000}
+                autoFocus
+                value={priceEdit.price}
+                onChange={(e) => setPriceEdit({ ...priceEdit, price: Number(e.target.value) })}
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-500" htmlFor="price-reason">Lý do (không bắt buộc)</label>
+              <input
+                id="price-reason"
+                type="text"
+                value={priceEdit.reason}
+                onChange={(e) => setPriceEdit({ ...priceEdit, reason: e.target.value })}
+                placeholder="VD: Giá nguyên liệu tăng"
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            {priceError && (
+              <p className="flex items-start gap-1.5 text-xs text-rose-500"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{priceError}</p>
+            )}
+            <button
+              type="submit"
+              disabled={changePriceMutation.isPending}
+              className="w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60"
+            >
+              {changePriceMutation.isPending ? "Đang lưu…" : isOwner ? "Áp dụng giá mới" : "Gửi yêu cầu đổi giá"}
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* MODAL: NHÓM TÙY CHỌN */}
       {editing && (

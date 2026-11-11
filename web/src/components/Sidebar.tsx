@@ -6,9 +6,11 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard, ShoppingCart, Package, DollarSign,
   Users, BarChart3, LogOut, Coffee, ShieldCheck, User, X,
-  Map, History, Megaphone, Scale, Store, UtensilsCrossed
+  Map, History, Megaphone, Scale, Store, UtensilsCrossed, Settings
 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import api, { supabase } from "@/utils/api";
+import { getBranchProfile } from "@/utils/rpc";
 
 interface SidebarProps {
   isOpen: boolean;
@@ -38,6 +40,14 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
   const isOwner = user?.role === "owner" || user?.role === "superadmin";
   const isSuperadmin = user?.role === "superadmin";
 
+  // Tên quán lấy từ trang "Thông tin quán" (hoặc tên cửa hàng), không viết cứng
+  const { data: branchProfile } = useQuery({
+    queryKey: ["branchProfile"],
+    queryFn: getBranchProfile,
+    enabled: Boolean(user) && !isSuperadmin,
+  });
+  const storeName = isSuperadmin ? "POS Admin" : branchProfile?.receipt_name || branchProfile?.organization_name || "POS";
+
   const navGroups = isSuperadmin ? [
     {
       title: "SaaS Admin",
@@ -53,7 +63,8 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
       items: [
         { name: "Tổng quan", path: "/", icon: LayoutDashboard },
         { name: "Khu vực & Bàn", path: "/tables", icon: Map },
-        ...(isOwner ? [{ name: "Nhân viên", path: "/users", icon: User }] : [])
+        ...(isOwner ? [{ name: "Nhân viên", path: "/users", icon: User }] : []),
+        { name: "Thông tin quán", path: "/settings", icon: Settings },
       ]
     },
     {
@@ -96,9 +107,9 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
               <Coffee className="w-5.5 h-5.5 text-white" />
             </div>
             <div>
-              <span className="text-base font-bold tracking-tight text-slate-100 block">MELIO POS</span>
+              <span className="text-base font-bold tracking-tight text-slate-100 block truncate max-w-[9.5rem]" title={storeName}>{storeName}</span>
               <span className="text-[10px] text-indigo-400 font-medium tracking-wide">
-                {isSuperadmin ? "SaaS Administration" : "Một quán / Một chi nhánh"}
+                {isSuperadmin ? "SaaS Administration" : "Bán hàng & quản lý quán"}
               </span>
             </div>
           </div>

@@ -5,7 +5,7 @@ import AuthGuard from "@/components/AuthGuard";
 import RoleLayout from "@/components/RoleLayout";
 
 export const metadata: Metadata = {
-  title: "Melio POS - Quản lý quán",
+  title: "POS - Quản lý quán",
   description: "Hệ thống quản lý bán hàng, kho, sổ quỹ và báo cáo cho một quán.",
 };
 

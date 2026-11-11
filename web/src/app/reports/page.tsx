@@ -1,17 +1,12 @@
 "use client";
 
 import React, { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import api from "@/utils/api";
 import SalesBreakdown from "@/components/SalesBreakdown";
-import { 
-  BarChart3, FileSpreadsheet, Sparkles, BrainCircuit, Calendar, 
-  ArrowRight, ShieldCheck, Cpu, UploadCloud, RefreshCw, Check
-} from "lucide-react";
+import { Calendar, ArrowRight, ShieldCheck } from "lucide-react";
 
-const ENABLE_REPORT_EXPORT = false;
-const ENABLE_AI_REPORT_TOOLS = false;
 
 // toISOString() đổi sang UTC nên ở múi giờ +07 sẽ lùi 1 ngày với mốc nửa đêm.
 // Ngày mặc định của bộ lọc phải là ngày địa phương.
@@ -35,20 +30,10 @@ function quickRanges() {
 }
 
 export default function Reports() {
-  const queryClient = useQueryClient();
   const [startDate, setStartDate] = useState(
     toDateInput(new Date(new Date().getFullYear(), new Date().getMonth(), 1))
   );
   const [endDate, setEndDate] = useState(toDateInput(new Date()));
-
-  // AI Task States
-  const [forecastTaskId, setForecastTaskId] = useState<string | null>(null);
-  const [forecastLoading, setForecastLoading] = useState(false);
-  const [forecastResult, setForecastResult] = useState<any | null>(null);
-
-  const [ocrTaskId, setOcrTaskId] = useState<string | null>(null);
-  const [ocrLoading, setOcrLoading] = useState(false);
-  const [ocrResult, setOcrResult] = useState<any | null>(null);
 
   // 1. Fetch financial report data
   const { data: report, refetch: refetchReport } = useQuery({
@@ -67,93 +52,6 @@ export default function Reports() {
       return res.data;
     }
   });
-
-  // Excel Export Handler
-  const handleExportExcel = async () => {
-    try {
-      const response = await api.get("/api/v1/reports/excel", {
-        params: { start_date: startDate, end_date: endDate },
-        responseType: "blob",
-      });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement("a");
-      link.href = url;
-      link.setAttribute("download", `bao_cao_tai_chinh_${startDate}_to_${endDate}.xlsx`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-    } catch (error) {
-      console.error("Lỗi xuất file Excel:", error);
-      alert("Lỗi khi tải báo cáo Excel. Vui lòng thử lại!");
-    }
-  };
-
-  // AI revenue forecast task trigger
-  const runForecastMutation = useMutation({
-    mutationFn: async () => {
-      const res = await api.post("/api/v1/ai/forecast", { days: 30 });
-      return res.data;
-    },
-    onSuccess: (data) => {
-      setForecastTaskId(data.task_id);
-      setForecastLoading(true);
-      setForecastResult(null);
-      // Bắt đầu vòng lặp polling kiểm tra trạng thái task Celery
-      pollTaskStatus(data.task_id, "forecast");
-    }
-  });
-
-  // AI OCR invoice task trigger (simulated upload)
-  const runOcrMutation = useMutation({
-    mutationFn: async () => {
-      const res = await api.post("/api/v1/ai/ocr", { base64_image: "mocked_base64_string_of_invoice_image" });
-      return res.data;
-    },
-    onSuccess: (data) => {
-      setOcrTaskId(data.task_id);
-      setOcrLoading(true);
-      setOcrResult(null);
-      // Bắt đầu vòng lặp polling
-      pollTaskStatus(data.task_id, "ocr");
-    }
-  });
-
-  // Polling Celery task status
-  const pollTaskStatus = (taskId: string, type: "forecast" | "ocr") => {
-    const interval = setInterval(async () => {
-      try {
-        const res = await api.get(`/api/v1/ai/tasks/${taskId}`);
-        if (res.data.status === "SUCCESS") {
-          clearInterval(interval);
-          if (type === "forecast") {
-            setForecastResult(res.data.result);
-            setForecastLoading(false);
-          } else {
-            setOcrResult(res.data.result.data);
-            setOcrLoading(false);
-            // Refresh các cache để hiển thị chi phí mới tạo ra từ hóa đơn OCR
-            queryClient.invalidateQueries({ queryKey: ["expenses"] });
-            queryClient.invalidateQueries({ queryKey: ["cashbook"] });
-            queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
-            queryClient.invalidateQueries({ queryKey: ["financialReport"] });
-          }
-        } else if (res.data.status === "FAILURE") {
-          clearInterval(interval);
-          if (type === "forecast") {
-            setForecastLoading(false);
-            alert("Dự báo doanh thu lỗi!");
-          } else {
-            setOcrLoading(false);
-            alert("OCR hóa đơn gặp lỗi!");
-          }
-        }
-      } catch (err) {
-        clearInterval(interval);
-        setForecastLoading(false);
-        setOcrLoading(false);
-      }
-    }, 1500); // Check status every 1.5 seconds
-  };
 
   return (
     <div className="space-y-8">
@@ -215,15 +113,6 @@ export default function Reports() {
               <div className="glass-panel p-6 rounded-2xl space-y-6">
                 <div className="flex justify-between items-center">
                   <h3 className="text-sm font-bold text-slate-400 uppercase tracking-wider">Kết quả kinh doanh trong kỳ chọn</h3>
-                  {ENABLE_REPORT_EXPORT && (
-                    <button 
-                      onClick={handleExportExcel}
-                      className="flex items-center space-x-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 rounded-xl text-xs font-semibold transition-all shadow shadow-emerald-600/10"
-                    >
-                      <FileSpreadsheet className="w-4 h-4" />
-                      <span>Xuất Excel (.xlsx)</span>
-                    </button>
-                  )}
                 </div>
 
                 <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4 text-center">
@@ -275,97 +164,6 @@ export default function Reports() {
                 }}
               />
             </div>
-
-            {/* AI Advisor Modules (Celery Workers) */}
-            {ENABLE_AI_REPORT_TOOLS && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-              {/* Card 1: AI Revenue Forecast */}
-              <div className="glass-panel p-6 rounded-2xl flex flex-col justify-between">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-100 flex items-center space-x-2">
-                    <BrainCircuit className="w-5.5 h-5.5 text-indigo-400" />
-                    <span>Dự báo Doanh Thu AI</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-1">Phân tích xu hướng 30 ngày qua bằng thuật toán hồi quy trên Celery để ước lượng doanh thu tháng sau</p>
-                  
-                  {forecastLoading && (
-                    <div className="my-6 p-4 bg-slate-900/60 rounded-xl flex items-center space-x-3 text-xs text-slate-400">
-                      <RefreshCw className="w-4 h-4 text-indigo-400 animate-spin" />
-                      <span>AI đang tính toán dữ liệu hồi quy bất đồng bộ trên Celery Worker...</span>
-                    </div>
-                  )}
-
-                  {forecastResult && (
-                    <div className="my-6 p-4 bg-indigo-500/5 border border-indigo-500/25 rounded-xl space-y-2">
-                      <div className="flex justify-between text-xs">
-                        <span className="text-slate-400">Dự báo 30 ngày tới:</span>
-                        <span className="font-bold text-indigo-400 text-sm">{forecastResult.forecast_next_30_days.toLocaleString("vi-VN")}đ</span>
-                      </div>
-                      <div className="flex justify-between text-[10px] text-slate-500">
-                        <span>Độ tin cậy:</span>
-                        <span>{forecastResult.confidence_interval}</span>
-                      </div>
-                      <p className="text-[10px] text-slate-400 italic pt-1 border-t border-slate-900">{forecastResult.notes}</p>
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  onClick={() => runForecastMutation.mutate()}
-                  disabled={forecastLoading}
-                  className="mt-6 w-full bg-slate-850 hover:bg-slate-800 text-slate-200 border border-slate-800 py-3 rounded-xl text-xs font-semibold transition-all flex justify-center items-center"
-                >
-                  <Cpu className="w-4 h-4 mr-1.5" />
-                  <span>Chạy AI Forecast</span>
-                </button>
-              </div>
-
-              {/* Card 2: AI Invoice OCR Scanner */}
-              <div className="glass-panel p-6 rounded-2xl flex flex-col justify-between">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-100 flex items-center space-x-2">
-                    <Sparkles className="w-5.5 h-5.5 text-emerald-400" />
-                    <span>AI Quét Hóa Đơn (OCR)</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-1">Gửi ảnh hóa đơn mua hàng lên để Celery worker tự động đọc số tiền, nhà cung cấp và ghi chi phí</p>
-                  
-                  {ocrLoading && (
-                    <div className="my-6 p-4 bg-slate-900/60 rounded-xl flex items-center space-x-3 text-xs text-slate-400">
-                      <RefreshCw className="w-4 h-4 text-emerald-400 animate-spin" />
-                      <span>Celery đang chạy tác vụ AI OCR đọc thông tin ảnh...</span>
-                    </div>
-                  )}
-
-                  {ocrResult && (
-                    <div className="my-6 p-4 bg-emerald-500/5 border border-emerald-500/25 rounded-xl space-y-2 text-xs text-slate-300">
-                      <div className="flex items-center space-x-1 text-emerald-400 font-bold mb-1">
-                        <Check className="w-4 h-4" />
-                        <span>Đã tạo chi phí tự động thành công!</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Đối tác:</span> <span className="font-semibold text-slate-200">{ocrResult.supplier_name}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Khoản chi:</span> <span className="font-semibold text-slate-200">{ocrResult.sub_category}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Tổng tiền:</span> <span className="font-bold text-emerald-450">{ocrResult.total_amount.toLocaleString("vi-VN")}đ</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  onClick={() => runOcrMutation.mutate()}
-                  disabled={ocrLoading}
-                  className="mt-6 w-full bg-slate-850 hover:bg-slate-800 text-slate-200 border border-slate-800 py-3 rounded-xl text-xs font-semibold transition-all flex justify-center items-center"
-                >
-                  <UploadCloud className="w-4 h-4 mr-1.5" />
-                  <span>Upload & Quét Hóa Đơn Giả Lập</span>
-                </button>
-              </div>
-            </div>
-            )}
 
             {/* TAB 3: NHẬT KÝ KẾ TOÁN CHUNG (SIMPLE GENERAL JOURNAL) */}
             <div className="space-y-4">

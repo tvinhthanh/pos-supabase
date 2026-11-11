@@ -26,6 +26,12 @@ import {
   unitPriceOf,
   type SelectedOption,
 } from "@/utils/productOptions";
+import { toast } from "@/components/Toaster";
+import { getBranchProfile, vietQrUrl } from "@/utils/rpc";
+import { PAYMENT_METHODS, orderItemCount, paymentLabel, pendingKitchenItemCount } from "@/components/pos/helpers";
+import OrderHistoryTab from "@/components/pos/OrderHistoryTab";
+import KitchenTab from "@/components/pos/KitchenTab";
+import TablesTab from "@/components/pos/TablesTab";
 
 interface CartItem {
   lineId: string;
@@ -58,23 +64,6 @@ const toReceiptItem = (item: CartItem) => ({
   price: item.price,
 });
 
-const PAYMENT_METHODS = [
-  { value: "cash", label: "Tiền mặt" },
-  { value: "bank_transfer", label: "Chuyển khoản" },
-  { value: "momo", label: "Momo" },
-  { value: "zalopay", label: "ZaloPay" },
-];
-
-const paymentLabel = (value: string) =>
-  PAYMENT_METHODS.find((method) => method.value === value)?.label || value;
-
-const orderItemCount = (order: any) =>
-  (order?.items || []).reduce((sum: number, item: any) => sum + Number(item.quantity || 0), 0);
-
-const pendingKitchenItemCount = (order: any) =>
-  (order?.items || [])
-    .filter((item: any) => item.status !== "served")
-    .reduce((sum: number, item: any) => sum + Number(item.quantity || 0), 0);
 
 function POSContent() {
   const queryClient = useQueryClient();
@@ -93,6 +82,8 @@ function POSContent() {
   const [voucherCode, setVoucherCode] = useState("");
   const [voucher, setVoucher] = useState<{ code: string; value: number; discount_type: string; min_order_value: number } | null>(null);
   const [paymentMethod, setPaymentMethod] = useState("cash");
+  // Tài khoản nhận chuyển khoản của quán → mã VietQR thật
+  const { data: branchProfile } = useQuery({ queryKey: ["branchProfile"], queryFn: getBranchProfile });
   
   const [checkoutError, setCheckoutError] = useState("");
   const [checkoutSuccess, setCheckoutSuccess] = useState("");
@@ -269,10 +260,10 @@ function POSContent() {
       queryClient.invalidateQueries({ queryKey: ["financialReport"] });
       queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
       queryClient.invalidateQueries({ queryKey: ["currentShift"] });
-      alert("Hủy đơn hàng thành công!");
+      toast.success("Hủy đơn hàng thành công!");
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || "Hủy đơn thất bại. Yêu cầu quyền Chủ cửa hàng!");
+      toast.error(err.response?.data?.detail || "Hủy đơn thất bại. Yêu cầu quyền Chủ cửa hàng!");
     }
   });
 
@@ -560,10 +551,10 @@ function POSContent() {
   const visibleOrderHistory = isStaff ? todayOrderHistory : (orders || []);
   const todayCompletedOrderCount = todayOrderHistory.filter((order: any) => order.status === "completed").length;
   const kitchenItemCount = kitchenOrders.reduce((sum: number, order: any) => sum + pendingKitchenItemCount(order), 0);
-  const openOrdersByTable = new Map(
+  const openOrdersByTable = new Map<number, any>(
     (orders || [])
       .filter((order: any) => order.status === "draft" && order.table_id)
-      .map((order: any) => [order.table_id, order])
+      .map((order: any): [number, any] => [Number(order.table_id), order])
   );
   const shouldShowAreaName = areas.length > 1;
 
@@ -826,159 +817,27 @@ function POSContent() {
             </div>
           </>
         ) : activeTab === "orders" ? (
-          /* Tab 2: Orders History list */
-          <div className="flex-1 overflow-hidden flex flex-col bg-slate-900/20 border border-slate-850 rounded-2xl p-6">
-            <h3 className="text-sm font-bold text-slate-200 mb-4 flex items-center">
-              <Clock className="w-4.5 h-4.5 text-indigo-400 mr-1.5" />
-              {isStaff ? "Lịch sử đơn hôm nay" : "Tất cả đơn hàng"}
-            </h3>
-            
-            <div className="flex-1 overflow-y-auto pr-1">
-              {visibleOrderHistory.length > 0 ? (
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="text-slate-500 border-b border-slate-800 font-semibold uppercase tracking-wider">
-                      <th className="pb-3 w-16">Mã đơn</th>
-                      <th className="pb-3">Thời gian</th>
-                      <th className="pb-3">Khách hàng</th>
-                      <th className="pb-3 text-right">Tổng tiền</th>
-                      <th className="pb-3">Thanh toán</th>
-                      <th className="pb-3">Trạng thái</th>
-                      {!isStaff && <th className="pb-3 text-center">Hành động</th>}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60">
-                    {visibleOrderHistory.map((ord: any) => (
-                      <tr key={ord.id} className="hover:bg-slate-900/30 transition-colors group">
-                        <td className="py-3 font-mono font-bold text-indigo-400">#{ord.id}</td>
-                        <td className="py-3 text-slate-400">
-                          {new Date(ord.date).toLocaleTimeString("vi-VN")} - {new Date(ord.date).toLocaleDateString("vi-VN")}
-                        </td>
-                        <td className="py-3 text-slate-300 font-semibold">{ord.customer_name}</td>
-                        <td className="py-3 text-right text-emerald-400 font-bold font-mono">
-                          {ord.final_amount.toLocaleString()}đ
-                        </td>
-                        <td className="py-3 text-slate-400">{paymentLabel(ord.payment_method || "")}</td>
-                        <td className="py-3">
-                          <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            ord.status === "completed" 
-                              ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" 
-                              : "bg-rose-500/10 text-rose-400 border border-rose-500/20"
-                          }`}>
-                            {ord.status === "completed" ? "Hoàn tất" : "Đã hủy"}
-                          </span>
-                        </td>
-                        {!isStaff && <td className="py-3 text-center">
-                          <div className="flex justify-center space-x-2">
-                            <button
-                              onClick={() => handleViewReceipt(ord)}
-                              title="Xem hóa đơn/In bill"
-                              className="p-1.5 bg-slate-800 hover:bg-slate-750 hover:text-white rounded-lg text-slate-400 transition-colors"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                            </button>
-                            {ord.status === "completed" && (
-                              <button
-                                onClick={() => handleCancelOrder(ord.id)}
-                                title="Hủy đơn hàng"
-                                className="p-1.5 bg-rose-500/10 hover:bg-rose-500 hover:text-white rounded-lg text-rose-400 transition-colors"
-                              >
-                                <Undo2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </td>}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : (
-                <div className="flex flex-col items-center justify-center py-20 text-slate-600">
-                  <Clock className="w-10 h-10 mb-2 stroke-[1.5]" />
-                  <span className="text-xs">Chưa có giao dịch nào được thực hiện</span>
-                </div>
-              )}
-            </div>
-          </div>
+          <OrderHistoryTab
+            orders={visibleOrderHistory}
+            isStaff={isStaff}
+            onViewReceipt={handleViewReceipt}
+            onCancelOrder={handleCancelOrder}
+          />
         ) : activeTab === "kitchen" ? (
-          <div className="flex-1 overflow-hidden flex flex-col bg-slate-900/20 border border-slate-850 rounded-2xl p-6">
-            <h3 className="text-sm font-bold text-slate-200 mb-4 flex items-center">
-              <ChefHat className="w-4.5 h-4.5 text-amber-400 mr-1.5" />
-              Hàng đợi bếp
-            </h3>
-            <div className="flex-1 overflow-y-auto pr-1 space-y-3">
-              {kitchenOrders.length > 0 ? kitchenOrders.map((order: any) => (
-                <div key={order.id} className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
-                  <div className="mb-3 flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-sm font-bold text-slate-100">Đơn #{order.id}</div>
-                      <div className="text-xs font-semibold text-slate-500">
-                        {tables.find((table: any) => table.id === order.table_id)?.name || "Mang về"} · {new Date(order.date).toLocaleTimeString("vi-VN")}
-                      </div>
-                    </div>
-                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[10px] font-bold text-amber-300">
-                      {pendingKitchenItemCount(order)} món chờ
-                    </span>
-                  </div>
-                  <div className="space-y-2">
-                    {order.items.map((item: any) => (
-                      <div key={item.id} className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-xs ${item.status === "served" ? "bg-emerald-500/10 text-emerald-300" : "bg-slate-900"}`}>
-                        <div className="min-w-0">
-                          <span className={`block truncate font-semibold ${item.status === "served" ? "text-emerald-300 line-through" : "text-slate-200"}`}>
-                            {item.product_name}
-                          </span>
-                          {item.options?.length > 0 && (
-                            <span className="block text-[11px] font-semibold text-amber-200/80">{optionSummary(item.options)}</span>
-                          )}
-                          <span className="text-[10px] font-semibold text-slate-500">x{item.quantity}</span>
-                        </div>
-                        <button
-                          onClick={() => updateOrderItemStatusMutation.mutate({ itemId: item.id, status: "served" })}
-                          disabled={item.status === "served" || updateOrderItemStatusMutation.isPending}
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 transition-colors hover:bg-emerald-500 hover:text-white disabled:opacity-50"
-                          title="Món đã xong"
-                        >
-                          <Check className="h-4 w-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )) : (
-                <div className="flex flex-col items-center justify-center py-20 text-slate-600">
-                  <ChefHat className="w-10 h-10 mb-2 stroke-[1.5]" />
-                  <span className="text-xs">Chưa có đơn nào trong hàng đợi bếp</span>
-                </div>
-              )}
-            </div>
-          </div>
+          <KitchenTab
+            orders={kitchenOrders}
+            tables={tables}
+            serving={updateOrderItemStatusMutation.isPending}
+            onServe={(itemId) => updateOrderItemStatusMutation.mutate({ itemId, status: "served" })}
+          />
         ) : (
-          /* Tab 3: Tables Area */
-          <div className="flex-1 overflow-hidden flex flex-col bg-slate-900/20 border border-slate-850 rounded-2xl p-6">
-            <h3 className="text-sm font-bold text-slate-200 mb-4 flex items-center">
-              <Ticket className="w-4.5 h-4.5 text-indigo-400 mr-1.5" />
-              Sơ đồ bàn (Gọi món tại bàn)
-            </h3>
-            <div className="flex-1 overflow-y-auto pr-1 grid auto-rows-max content-start grid-cols-2 md:grid-cols-4 gap-4">
-              {tables.map((table: any) => (
-                <div 
-                  key={table.id}
-                  onClick={() => handleTableSelect(table)}
-                  className={`relative group bg-slate-950 border ${selectedTable?.id === table.id ? "border-indigo-500 shadow-lg shadow-indigo-500/20" : "border-slate-800 hover:border-indigo-500/50"} p-6 rounded-2xl flex flex-col items-center justify-center transition-all cursor-pointer`}
-                >
-                  {openOrdersByTable.has(table.id) && (
-                    <span className="absolute right-2 top-2 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-slate-950">
-                      {orderItemCount(openOrdersByTable.get(table.id))} món
-                    </span>
-                  )}
-                  <span className="font-bold text-slate-300">{table.name}</span>
-                  {shouldShowAreaName && (
-                    <span className="text-xs text-slate-500 mt-1">{areas.find((a: any) => a.id === table.area_id)?.name}</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
+          <TablesTab
+            tables={tables}
+            areas={areas}
+            selectedTableId={selectedTable?.id ?? null}
+            openOrdersByTable={openOrdersByTable}
+            onSelect={handleTableSelect}
+          />
         )}
       </div>
 
@@ -1145,7 +1004,7 @@ function POSContent() {
         )}
 
         {/* Billing details & Payment */}
-        <div className="px-6 py-6 border-t border-slate-800 space-y-4 shrink-0 bg-slate-950">
+        <div className="px-4 py-4 xl:px-6 xl:py-6 border-t border-slate-800 space-y-4 shrink-0 bg-slate-950 lg:max-h-[62%] lg:overflow-y-auto">
           <div className="space-y-1.5 text-xs text-slate-400">
             <div className="flex justify-between">
               <span>Tạm tính</span>
@@ -1183,22 +1042,32 @@ function POSContent() {
             </div>
           )}
 
-          {/* VietQR dynamic QR code displays */}
-          {paymentMethod === "bank_transfer" && cart.length > 0 && (
-            <div className="p-3.5 bg-slate-900 border border-slate-850 rounded-2xl flex flex-col items-center space-y-2">
-              <div className="w-36 h-36 bg-white p-2 rounded-xl flex items-center justify-center border border-slate-250 relative overflow-hidden">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img 
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=vietqr://payment?amount=${total}&desc=MELIO_ORDER`} 
-                  alt="VietQR code" 
-                  className="w-full h-full object-contain"
-                />
+          {/* VietQR thật (chuẩn NAPAS): số tiền điền sẵn, app ngân hàng nào cũng quét được */}
+          {paymentMethod === "bank_transfer" && cart.length > 0 && (() => {
+            const qrUrl = branchProfile ? vietQrUrl(branchProfile, total, "Thanh toan don hang") : null;
+            return (
+              <div className="p-3.5 bg-slate-900 border border-slate-850 rounded-2xl flex flex-col items-center space-y-2">
+                {qrUrl ? (
+                  <>
+                    <div className="w-40 h-40 xl:w-44 xl:h-44 bg-white p-1.5 rounded-xl flex items-center justify-center border border-slate-250 overflow-hidden">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={qrUrl} alt={`Mã VietQR chuyển khoản ${total.toLocaleString("vi-VN")}đ`} className="w-full h-full object-contain" />
+                    </div>
+                    <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider block">
+                      Quét QR chuyển khoản · {total.toLocaleString("vi-VN")}đ
+                    </span>
+                  </>
+                ) : (
+                  <p className="text-xs text-center text-slate-400">
+                    Chưa cài tài khoản nhận chuyển khoản. Chủ quán vào <b>Thông tin quán</b> để thêm ngân hàng và số tài khoản.
+                  </p>
+                )}
               </div>
-              <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider block">Quét QR chuyển khoản nhanh</span>
-            </div>
-          )}
+            );
+          })()}
 
-          <div className="grid grid-cols-3 gap-2">
+          {/* Nút luôn nhìn thấy, kể cả khi phần trên (QR) phải cuộn */}
+          <div className="grid grid-cols-3 gap-2 sticky bottom-0 -mx-1 px-1 pt-2 bg-slate-950">
             <button
               disabled={cart.length === 0 || createOrderMutation.isPending}
               onClick={() => handleCheckout(true)}

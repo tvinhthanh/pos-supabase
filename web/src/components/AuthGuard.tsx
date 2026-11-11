@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 
 import api, { supabase } from "@/utils/api";
 
-const PUBLIC_PATHS = new Set(["/signup"]);
+const PUBLIC_PATHS = new Set<string>();
 
 export default function AuthGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -129,7 +129,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
             <div className="mb-4 rounded-2xl bg-indigo-600 p-3 shadow-lg shadow-indigo-500/20">
               <Coffee className="h-8 w-8 text-white" />
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-100">MELIO MANAGEMENT</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-100">Đăng nhập</h1>
             <p className="mt-1.5 text-sm text-slate-400">Đăng nhập tài khoản POS & kế toán</p>
           </div>
 

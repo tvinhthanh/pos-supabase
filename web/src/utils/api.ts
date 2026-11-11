@@ -94,7 +94,7 @@ function cleanPath(input: string, config?: ApiConfig): { path: string; query: UR
   return { path: url.pathname, query: url.searchParams };
 }
 
-function toApiError(error: any): never {
+export function toApiError(error: any): never {
   const message = error?.message || error?.details || "Supabase request failed";
   const wrapped: any = new Error(message);
   wrapped.response = { data: { detail: message }, status: error?.code === "42501" ? 403 : 400 };
@@ -227,7 +227,7 @@ async function requireProfile() {
   return data;
 }
 
-async function activeContext() {
+export async function activeContext() {
   const profile = await requireProfile();
   const branchId = profile.branch_id;
   const organizationId = profile.organization_id;
@@ -779,14 +779,6 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     })));
   }
 
-  if (path === "/api/v1/reports/excel") {
-    unsupportedFeature("Excel export");
-  }
-
-  if (path.startsWith("/api/v1/ai/tasks/")) {
-    unsupportedFeature("AI task polling");
-  }
-
   unsupportedFeature(`GET ${pathWithQuery}`);
 }
 
@@ -1150,9 +1142,6 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
     if (error) toApiError(error);
     return asResponse(data);
   }
-  if (path === "/api/v1/ai/forecast") unsupportedFeature("AI revenue forecast");
-  if (path === "/api/v1/ai/ocr") unsupportedFeature("AI invoice OCR");
-  if (path === "/api/v1/saas/signup") unsupportedFeature("SaaS self signup");
   unsupportedFeature(`POST ${path}`);
 }
 
@@ -1208,9 +1197,12 @@ async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<
       return asResponse(data);
     }
     if (payload?.price !== undefined) {
-      const { data, error } = await getSupabase().rpc("request_price_change", {
+      // Chủ quán: áp dụng ngay; quản lý: tạo yêu cầu chờ duyệt (xem rpc.changeProductPrice)
+      const { data, error } = await getSupabase().rpc("change_product_price", {
         p_branch_id: branchId,
-        p_payload: { product_id: productId, new_price: payload.price, reason: payload.reason || "Update price" },
+        p_product_id: productId,
+        p_new_price: payload.price,
+        p_reason: payload.reason || null,
       });
       if (error) toApiError(error);
       return asResponse(data);

@@ -12,7 +12,7 @@ type CurrentUser = {
   role: string;
 };
 
-const PUBLIC_PATHS = new Set(["/signup"]);
+const PUBLIC_PATHS = new Set<string>();
 const SUPERADMIN_PREFIX = "/superadmin";
 
 export default function RoleLayout({ children }: { children: React.ReactNode }) {
