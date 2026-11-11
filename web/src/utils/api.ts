@@ -693,6 +693,46 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     ));
   }
 
+  if (path === "/api/v1/reports/sales-breakdown") {
+    const { data, error } = await getSupabase().rpc("get_sales_breakdown", {
+      p_branch_id: branchId,
+      p_from: toRangeStart(query.get("start_date")),
+      p_to: toRangeEnd(query.get("end_date")),
+    });
+    if (error) toApiError(error);
+    const n = (v: unknown) => Number(v || 0);
+    return asResponse({
+      totals: {
+        orders: n(data?.totals?.orders),
+        quantity: n(data?.totals?.quantity),
+        revenue: n(data?.totals?.revenue),
+        cost: n(data?.totals?.cost),
+      },
+      products: (data?.products || []).map((r: any) => ({
+        ...r,
+        product_name: normalizeVietnameseText(r.product_name),
+        category: normalizeVietnameseText(r.category),
+        quantity: n(r.quantity), revenue: n(r.revenue), cost: n(r.cost), orders: n(r.orders),
+      })),
+      categories: (data?.categories || []).map((r: any) => ({
+        ...r, category: normalizeVietnameseText(r.category), quantity: n(r.quantity), revenue: n(r.revenue),
+      })),
+      options: (data?.options || []).map((r: any) => ({
+        ...r,
+        group_name: normalizeVietnameseText(r.group_name),
+        option_name: normalizeVietnameseText(r.option_name),
+        quantity: n(r.quantity), extra_revenue: n(r.extra_revenue),
+      })),
+      product_options: (data?.product_options || []).map((r: any) => ({
+        ...r,
+        product_name: normalizeVietnameseText(r.product_name),
+        group_name: normalizeVietnameseText(r.group_name),
+        option_name: normalizeVietnameseText(r.option_name),
+        quantity: n(r.quantity), extra_revenue: n(r.extra_revenue),
+      })),
+    });
+  }
+
   if (path === "/api/v1/adjustments") {
     const { data, error } = await getSupabase().from("inventory_adjustments").select("*").eq("branch_id", branchId).order("created_at", { ascending: false });
     if (error) toApiError(error);

@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import api from "@/utils/api";
+import SalesBreakdown from "@/components/SalesBreakdown";
 import { 
   BarChart3, FileSpreadsheet, Sparkles, BrainCircuit, Calendar, 
   ArrowRight, ShieldCheck, Cpu, UploadCloud, RefreshCw, Check
@@ -192,27 +193,27 @@ export default function Reports() {
                 <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4 text-center">
                   <div className="p-4 bg-slate-900/40 border border-slate-850 rounded-xl">
                     <span className="text-[10px] text-slate-500 font-semibold block uppercase">1. Doanh thu POS</span>
-                    <span className="text-sm font-bold text-slate-100 block mt-1.5">{report.revenue.toLocaleString()}đ</span>
+                    <span className="text-sm font-bold text-slate-100 block mt-1.5">{report.revenue.toLocaleString("vi-VN")}đ</span>
                   </div>
                   <div className="p-4 bg-slate-900/40 border border-slate-850 rounded-xl">
                     <span className="text-[10px] text-slate-500 font-semibold block uppercase">2. Giá vốn (COGS)</span>
-                    <span className="text-sm font-bold text-slate-350 block mt-1.5">{report.cogs.toLocaleString()}đ</span>
+                    <span className="text-sm font-bold text-slate-350 block mt-1.5">{report.cogs.toLocaleString("vi-VN")}đ</span>
                   </div>
                   <div className="p-4 bg-slate-900/40 border border-slate-850 rounded-xl">
                     <span className="text-[10px] text-slate-500 font-semibold block uppercase">3. Lãi gộp (1 - 2)</span>
-                    <span className="text-sm font-bold text-indigo-400 block mt-1.5">{report.gross_profit.toLocaleString()}đ</span>
+                    <span className="text-sm font-bold text-indigo-400 block mt-1.5">{report.gross_profit.toLocaleString("vi-VN")}đ</span>
                   </div>
                   <div className="p-4 bg-slate-900/40 border border-slate-850 rounded-xl">
                     <span className="text-[10px] text-slate-500 font-semibold block uppercase">4. Phí vận hành</span>
-                    <span className="text-sm font-bold text-rose-400 block mt-1.5">{report.total_expenses.toLocaleString()}đ</span>
+                    <span className="text-sm font-bold text-rose-400 block mt-1.5">{report.total_expenses.toLocaleString("vi-VN")}đ</span>
                   </div>
                   <div className="p-4 bg-slate-900/40 border border-slate-850 rounded-xl">
                     <span className="text-[10px] text-slate-500 font-semibold block uppercase">5. Lãi ròng (3 - 4)</span>
-                    <span className="text-sm font-bold text-emerald-400 block mt-1.5">{report.net_profit.toLocaleString()}đ</span>
+                    <span className="text-sm font-bold text-emerald-400 block mt-1.5">{report.net_profit.toLocaleString("vi-VN")}đ</span>
                   </div>
                   <div className="p-4 bg-slate-900/40 border border-slate-850 rounded-xl">
                     <span className="text-[10px] text-slate-500 font-semibold block uppercase">6. Thuế khoán HKD</span>
-                    <span className="text-sm font-bold text-amber-500 block mt-1.5">{report.estimated_tax.toLocaleString()}đ</span>
+                    <span className="text-sm font-bold text-amber-500 block mt-1.5">{report.estimated_tax.toLocaleString("vi-VN")}đ</span>
                   </div>
                 </div>
 
@@ -224,6 +225,9 @@ export default function Reports() {
                 </div>
               </div>
             )}
+
+            {/* Thống kê món / sốt / size / danh mục */}
+            <SalesBreakdown startDate={startDate} endDate={endDate} />
 
             {/* AI Advisor Modules (Celery Workers) */}
             {ENABLE_AI_REPORT_TOOLS && (
@@ -248,7 +252,7 @@ export default function Reports() {
                     <div className="my-6 p-4 bg-indigo-500/5 border border-indigo-500/25 rounded-xl space-y-2">
                       <div className="flex justify-between text-xs">
                         <span className="text-slate-400">Dự báo 30 ngày tới:</span>
-                        <span className="font-bold text-indigo-400 text-sm">{forecastResult.forecast_next_30_days.toLocaleString()}đ</span>
+                        <span className="font-bold text-indigo-400 text-sm">{forecastResult.forecast_next_30_days.toLocaleString("vi-VN")}đ</span>
                       </div>
                       <div className="flex justify-between text-[10px] text-slate-500">
                         <span>Độ tin cậy:</span>
@@ -298,7 +302,7 @@ export default function Reports() {
                         <span className="text-slate-500">Khoản chi:</span> <span className="font-semibold text-slate-200">{ocrResult.sub_category}</span>
                       </div>
                       <div>
-                        <span className="text-slate-500">Tổng tiền:</span> <span className="font-bold text-emerald-450">{ocrResult.total_amount.toLocaleString()}đ</span>
+                        <span className="text-slate-500">Tổng tiền:</span> <span className="font-bold text-emerald-450">{ocrResult.total_amount.toLocaleString("vi-VN")}đ</span>
                       </div>
                     </div>
                   )}
@@ -350,10 +354,10 @@ export default function Reports() {
                             )}
                           </td>
                           <td className="p-4 text-right font-bold text-emerald-400">
-                            {isThu ? `${j.amount.toLocaleString()}đ` : "-"}
+                            {isThu ? `${j.amount.toLocaleString("vi-VN")}đ` : "-"}
                           </td>
                           <td className="p-4 text-right font-bold text-rose-400 pr-6">
-                            {!isThu ? `${j.amount.toLocaleString()}đ` : "-"}
+                            {!isThu ? `${j.amount.toLocaleString("vi-VN")}đ` : "-"}
                           </td>
                         </tr>
                       );

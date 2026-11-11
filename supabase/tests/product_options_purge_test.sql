@@ -5,7 +5,7 @@ begin;
 
 set search_path = public, extensions, app;
 
-select extensions.plan(23);
+select extensions.plan(25);
 
 -- ---------------------------------------------------------------------------
 -- Dữ liệu: cửa hàng riêng cho test, user owner, ca đang mở
@@ -236,6 +236,21 @@ select throws_ok(
   format('select public.create_sales_order(%s, %L::jsonb)',
          (select branch_id from t_ctx), pg_temp.order_payload(array['L','Trứng'], 82000, 'OFF-test-2')),
   '22023', null, 'Tùy chọn đã ngừng dùng bị từ chối khi bán'
+);
+
+-- ---------------------------------------------------------------------------
+-- 4b. Thống kê bán hàng: món + tùy chọn đã bán
+-- ---------------------------------------------------------------------------
+select is(
+  (public.get_sales_breakdown((select branch_id from t_ctx), null, null)->'totals'->>'revenue')::bigint,
+  82000::bigint, 'get_sales_breakdown: doanh thu món = tổng đơn (gồm phụ thu tùy chọn)'
+);
+
+select is(
+  (select (o->>'quantity')::int
+     from jsonb_array_elements(public.get_sales_breakdown((select branch_id from t_ctx), null, null)->'options') o
+    where o->>'group_name' = 'Size' and o->>'option_name' = 'L'),
+  2, 'get_sales_breakdown: đếm số phần theo tùy chọn (Size L × 2)'
 );
 
 -- ---------------------------------------------------------------------------
