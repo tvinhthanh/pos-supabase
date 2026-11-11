@@ -854,6 +854,11 @@ begin
 end;
 $$;
 
+-- Một số môi trường (production) còn bản cũ complete_draft_order(..., p_payments jsonb)
+-- từ trước khi có migration 20260813000200. CREATE OR REPLACE không đổi được tên
+-- tham số (42P13), nên drop rồi tạo lại và cấp quyền lại bên dưới.
+drop function if exists public.complete_draft_order(bigint, bigint, jsonb);
+
 create or replace function public.complete_draft_order(
   p_branch_id bigint,
   p_order_id  bigint,
@@ -1070,6 +1075,11 @@ begin
   );
 end;
 $$;
+
+revoke all on function public.complete_draft_order(bigint, bigint, jsonb) from public, anon;
+grant execute on function public.complete_draft_order(bigint, bigint, jsonb) to authenticated;
+comment on function public.complete_draft_order(bigint, bigint, jsonb) is
+  'Append new items to an open dine-in draft or complete it atomically with payments, cashbook, voucher usage, loyalty, and shift totals.';
 
 -- ---------------------------------------------------------------------------
 -- 6. Hủy món trong đơn nháp: hoàn kho cả định lượng tùy chọn đã chọn
