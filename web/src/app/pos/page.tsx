@@ -711,13 +711,13 @@ function POSContent() {
             {/* Badge Trạng thái Kết nối Mạng Online / Offline */}
             <div className="flex items-center space-x-2">
               {isOnline ? (
-                <div className="flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-950/40 border border-emerald-800/60 text-emerald-400 rounded-xl text-xs font-medium">
-                  <Wifi className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
+                <div className="flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 dark:bg-emerald-950/40 dark:border-emerald-800/60 dark:text-emerald-400 rounded-xl text-xs font-semibold">
+                  <Wifi className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 animate-pulse" />
                   <span>ONLINE</span>
                 </div>
               ) : (
-                <div className="flex items-center space-x-1.5 px-3 py-1.5 bg-amber-950/50 border border-amber-800/80 text-amber-300 rounded-xl text-xs font-semibold">
-                  <WifiOff className="w-3.5 h-3.5 text-amber-400" />
+                <div className="flex items-center space-x-1.5 px-3 py-1.5 bg-amber-50 border border-amber-300 text-amber-800 dark:bg-amber-950/50 dark:border-amber-800/80 dark:text-amber-300 rounded-xl text-xs font-semibold">
+                  <WifiOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                   <span>OFFLINE {pendingCount > 0 && `(${pendingCount} chờ sync)`}</span>
                 </div>
               )}
