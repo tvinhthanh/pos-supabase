@@ -571,25 +571,15 @@ async function handleDeleteStore(actor: { role: string; organization_id: number 
     return fail('Không được xóa tổ chức đang chứa tài khoản superadmin hiện tại.', 403)
   }
 
-  const { data: users, error: usersError } = await admin
-    .from('profiles')
-    .select('id')
-    .eq('organization_id', payload.organization_id)
-
-  if (usersError) return fail(`Không đọc được danh sách user: ${usersError.message}`, 400)
-
-  for (const user of users ?? []) {
-    const { error } = await admin.auth.admin.deleteUser(user.id)
-    if (error) return fail(`Xóa auth user ${user.id} thất bại: ${error.message}`, 400)
-  }
-
-  const { error } = await admin
-    .from('organizations')
-    .delete()
-    .eq('id', payload.organization_id)
+  // Một transaction: tài khoản + cửa hàng + sổ cái cùng xóa hoặc cùng giữ nguyên.
+  // (Trước đây xóa từng auth user trước, rồi DELETE organizations bị trigger sổ
+  // cái chặn → cửa hàng mồ côi không còn tài khoản.)
+  const { data, error } = await admin.rpc('purge_organization', {
+    p_organization_id: payload.organization_id,
+  })
 
   if (error) return fail(`Xóa cửa hàng thất bại: ${error.message}`, 400)
-  return json({ organization_id: payload.organization_id, deleted: true })
+  return json(data)
 }
 
 Deno.serve(async (request) => {

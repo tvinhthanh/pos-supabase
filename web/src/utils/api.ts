@@ -1,5 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { normalizeVietnameseText } from "@/utils/text";
+import { bySortOrder, mapOrderItemOptions } from "@/utils/productOptions";
+import { newLocalId, type OfflineOrder } from "@/utils/offlineStore";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
@@ -96,6 +98,8 @@ function toApiError(error: any): never {
   const message = error?.message || error?.details || "Supabase request failed";
   const wrapped: any = new Error(message);
   wrapped.response = { data: { detail: message }, status: error?.code === "42501" ? 403 : 400 };
+  // Mã lỗi Postgres/PostgREST (VD 22023, 42501). Không có mã = lỗi mạng/fetch.
+  wrapped.code = error?.code || null;
   throw wrapped;
 }
 
@@ -129,6 +133,28 @@ function unsupportedFeature(feature: string): never {
   const error: any = new Error(`${feature} is not implemented in the Supabase adapter.`);
   error.response = { data: { detail: error.message }, status: 501 };
   throw error;
+}
+
+const ORDER_ITEMS_SELECT = "sales_order_items(*, products(name, price), sales_order_item_options(*))";
+
+function mapOrderItem(item: any) {
+  const { sales_order_item_options, ...rest } = item;
+  return {
+    ...rest,
+    product_name: normalizeVietnameseText(item.product_name_snapshot || item.products?.name || item.name || "Sản phẩm"),
+    price: Number(item.unit_price_snapshot ?? item.products?.price ?? 0),
+    quantity: Number(item.quantity || 0),
+    options: mapOrderItemOptions(sales_order_item_options),
+  };
+}
+
+/** Dòng món gửi lên RPC: giá do DB tính, client chỉ gửi món + số lượng + tùy chọn. */
+function toOrderLinePayload(item: any) {
+  return {
+    product_id: item.product_id,
+    quantity: item.quantity,
+    option_ids: item.option_ids || [],
+  };
 }
 
 function mapStore(row: StoreRow) {
@@ -457,14 +483,28 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
   if (path === "/api/v1/pos/products") {
     const { data, error } = await getSupabase()
       .from("products")
-      .select("*, product_recipes(id, ingredient_id, quantity, ingredients(name, unit, cost_price))")
+      .select(`*,
+        product_recipes(id, ingredient_id, quantity, ingredients(name, unit, cost_price)),
+        product_option_groups(option_groups(id, name, min_select, max_select, sort_order, is_active,
+          option_items(id, name, price_delta, is_default, sort_order, is_active)))`)
       .eq("branch_id", branchId)
       .eq("is_active", true)
       .order("name");
     if (error) toApiError(error);
     // Màn hình Kho cần recipe + giá vốn; bảng products không có 2 trường này nên
     // phải dựng từ product_recipes.
-    return asResponse((data || []).map((product: any) => {
+    return asResponse((data || []).map(({ product_option_groups, ...product }: any) => {
+      const option_groups = (product_option_groups || [])
+        .map((link: any) => link.option_groups)
+        .filter((group: any) => group?.is_active)
+        .map((group: any) => ({
+          ...group,
+          option_items: (group.option_items || [])
+            .filter((item: any) => item.is_active)
+            .sort(bySortOrder),
+        }))
+        .filter((group: any) => group.option_items.length > 0)
+        .sort(bySortOrder);
       const recipe = (product.product_recipes || []).map((row: any) => ({
         id: row.id,
         ingredient_id: row.ingredient_id,
@@ -476,11 +516,41 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
       return {
         ...product,
         recipe,
+        option_groups,
         cost_price: Math.round(
           recipe.reduce((sum: number, row: any) => sum + row.quantity * row.ingredient_cost_price, 0)
         ),
       };
     }));
+  }
+
+  if (path === "/api/v1/menu/option-groups") {
+    const { data, error } = await getSupabase()
+      .from("option_groups")
+      .select(`id, name, min_select, max_select, sort_order,
+        option_items(id, name, price_delta, is_default, sort_order, is_active,
+          option_item_recipes(ingredient_id, quantity)),
+        product_option_groups(product_id, products(is_active))`)
+      .eq("branch_id", branchId)
+      .eq("is_active", true);
+    if (error) toApiError(error);
+    return asResponse((data || []).sort(bySortOrder).map(({ product_option_groups, ...group }: any) => ({
+      ...group,
+      // Chỉ món đang bán — món đã ngừng không hiện trong form nên không bỏ tích được
+      product_ids: (product_option_groups || [])
+        .filter((link: any) => link.products?.is_active)
+        .map((link: any) => link.product_id),
+      option_items: (group.option_items || [])
+        .filter((item: any) => item.is_active)
+        .sort(bySortOrder)
+        .map(({ option_item_recipes, ...item }: any) => ({
+          ...item,
+          recipe: (option_item_recipes || []).map((row: any) => ({
+            ingredient_id: row.ingredient_id,
+            quantity: Number(row.quantity || 0),
+          })),
+        })),
+    })));
   }
 
   if (path === "/api/v1/inventory/ingredients") {
@@ -499,7 +569,7 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     const limit = Number(query.get("limit") || 50);
     const { data, error } = await supabase
       .from("sales_orders")
-      .select("*, sales_order_items(*, products(name, price))")
+      .select(`*, ${ORDER_ITEMS_SELECT}`)
       .eq("branch_id", branchId)
       .order("date", { ascending: false })
       .limit(limit);
@@ -508,12 +578,7 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
       ...order,
       customer_name: normalizeVietnameseText(order.customer_name),
       payment_method: normalizeVietnameseText(order.payment_method),
-      items: (order.sales_order_items || []).map((item: any) => ({
-        ...item,
-        product_name: normalizeVietnameseText(item.products?.name || item.product_name_snapshot || item.name || "Sản phẩm"),
-        price: Number(item.unit_price_snapshot ?? item.products?.price ?? 0),
-        quantity: Number(item.quantity || 0),
-      })),
+      items: (order.sales_order_items || []).map(mapOrderItem),
     })));
   }
 
@@ -522,7 +587,7 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     const tableId = Number(openTableOrderMatch[1]);
     const { data, error } = await supabase
       .from("sales_orders")
-      .select("*, customers(id,name,phone,points), vouchers(code,value,discount_type,min_order_value), sales_order_items(*, products(name, price))")
+      .select(`*, customers(id,name,phone,points), vouchers(code,value,discount_type,min_order_value), ${ORDER_ITEMS_SELECT}`)
       .eq("branch_id", branchId)
       .eq("table_id", tableId)
       .eq("status", "draft")
@@ -539,12 +604,7 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
         name: normalizeVietnameseText(data.customers.name),
       } : null,
       voucher: data.vouchers || null,
-      items: (data.sales_order_items || []).map((item: any) => ({
-        ...item,
-        product_name: normalizeVietnameseText(item.products?.name || item.product_name_snapshot || "Sản phẩm"),
-        price: Number(item.unit_price_snapshot ?? item.products?.price ?? 0),
-        quantity: Number(item.quantity || 0),
-      })),
+      items: (data.sales_order_items || []).map(mapOrderItem),
     });
   }
 
@@ -735,10 +795,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
   if (path === "/api/v1/pos/orders") {
     const status = payload?.status || "completed";
     const total = Number(payload?.total_amount ?? payload?.final_amount ?? 0);
-    const items = (payload?.items || []).map((item: any) => ({
-      product_id: item.product_id,
-      quantity: item.quantity,
-    }));
+    const items = (payload?.items || []).map(toOrderLinePayload);
     const method = payload?.payment_method || payload?.payments?.[0]?.method || "cash";
     const payments = status === "draft"
       ? []
@@ -753,7 +810,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
         points_to_redeem: payload?.points_to_redeem || 0,
         table_id: payload?.table_id || null,
         status,
-        offline_ref: payload?.offline_ref || crypto.randomUUID(),
+        offline_ref: payload?.offline_ref || newLocalId("POS"),
       },
     });
     if (error) toApiError(error);
@@ -770,7 +827,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
       date: new Date().toISOString(),
       customer_name: normalizeVietnameseText(payload?.customer_name || "Khách vãng lai"),
       payment_method: method,
-      items: payload?.items || [],
+      items: payload?.receipt_items || payload?.items || [],
     });
   }
 
@@ -781,10 +838,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
       p_branch_id: branchId,
       p_order_id: orderId,
       p_payload: {
-        items: (payload?.items || []).map((item: any) => ({
-          product_id: item.product_id,
-          quantity: item.quantity,
-        })),
+        items: (payload?.items || []).map(toOrderLinePayload),
         payments: payload?.payments || [],
         customer_id: payload?.customer_id || null,
         voucher_code: payload?.voucher_code || null,
@@ -804,12 +858,67 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
     });
   }
 
+  if (path === "/api/v1/menu/option-groups") {
+    const { data, error } = await getSupabase().rpc("save_option_group", {
+      p_branch_id: branchId,
+      p_payload: payload,
+    });
+    if (error) toApiError(error);
+    return asResponse(data);
+  }
+
+  if (path === "/api/v1/pos/products") {
+    // products là bảng danh mục: RLS cho manager+ ghi trực tiếp. Đổi giá sau
+    // khi tạo vẫn phải qua request_price_change (trigger products_price_guard).
+    const { data, error } = await getSupabase()
+      .from("products")
+      .insert({
+        organization_id: organizationId,
+        branch_id: branchId,
+        name: String(payload?.name || "").trim(),
+        price: Number(payload?.price || 0),
+        category: String(payload?.category || "").trim() || "Khác",
+        image_url: payload?.image_url || null,
+      })
+      .select()
+      .single();
+    if (error) toApiError(error);
+    return asResponse(data);
+  }
+
   if (path === "/api/v1/pos/orders/sync-batch") {
-    const results = [];
-    for (const order of payload?.orders || []) {
-      results.push((await post("/api/v1/pos/orders", order)).data);
+    // Đồng bộ từng đơn độc lập: một đơn lỗi (VD tùy chọn đã bị ngừng dùng) không
+    // chặn các đơn còn lại. local_id làm offline_ref nên gửi lại là idempotent.
+    const synced_local_ids: string[] = [];
+    // permanent = server từ chối vì dữ liệu → không tự gửi lại; còn lại là lỗi mạng
+    const failed: { local_id: string; error: string; permanent: boolean }[] = [];
+    for (const order of (payload?.orders || []) as OfflineOrder[]) {
+      const paid = order.final_amount ?? Math.max(0, order.total_amount - (order.discount_amount || 0));
+      try {
+        // Gửi đúng những gì thu ở quầy: voucher + khách + số tiền thực thu.
+        // Server tính lại; nếu lệch (voucher hết hạn, giá đổi...) đơn bị từ chối
+        // để nhân viên xem lại, thay vì ghi sai sổ.
+        await post("/api/v1/pos/orders", {
+          items: order.items,
+          customer_id: order.customer_id ?? null,
+          voucher_code: order.voucher_code ?? null,
+          table_id: order.table_id ?? null,
+          payment_method: order.payment_method,
+          payments: [{ method: order.payment_method, amount: paid, transaction_ref: null }],
+          total_amount: order.total_amount,
+          status: "completed",
+          offline_ref: order.local_id,
+        });
+        synced_local_ids.push(order.local_id);
+      } catch (err: any) {
+        failed.push({
+          local_id: order.local_id,
+          error: err?.response?.data?.detail || err?.message || "Đồng bộ thất bại",
+          permanent: Boolean(err?.code),
+        });
+      }
     }
-    return asResponse({ synced: results.length, results });
+    return asResponse({ synced: synced_local_ids.length, synced_local_ids, failed });
   }
 
   if (path === "/api/v1/inventory/ingredients") {

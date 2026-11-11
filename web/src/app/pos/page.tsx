@@ -14,18 +14,49 @@ import {
 import ShiftGuard from "@/components/ShiftGuard";
 import ShiftModal from "@/components/ShiftModal";
 import ReceiptModal from "@/components/ReceiptModal";
+import ProductOptionsModal, { type OptionPickerProduct } from "@/components/ProductOptionsModal";
+import OfflineRejectedOrders from "@/components/OfflineRejectedOrders";
 import { useOfflineSync } from "@/utils/useOfflineSync";
 import { saveOfflineOrder, cacheCatalog, getCachedCatalog } from "@/utils/offlineStore";
+import {
+  lineDisplayName,
+  minUnitPrice,
+  optionIdsOf as sortedOptionIds,
+  optionSummary,
+  unitPriceOf,
+  type SelectedOption,
+} from "@/utils/productOptions";
 
 interface CartItem {
   lineId: string;
   id: number;
   name: string;
+  /** Đơn giá đã gồm tùy chọn (chỉ để hiển thị — DB tự tính lại khi lưu đơn) */
   price: number;
   quantity: number;
+  options: SelectedOption[];
   status?: string;
   orderItemId?: number;
 }
+
+const optionIdsOf = (item: CartItem) => sortedOptionIds(item.options);
+
+const sameOptions = (a: SelectedOption[], b: SelectedOption[]) =>
+  sortedOptionIds(a).join(",") === sortedOptionIds(b).join(",");
+
+/** Dòng món gửi lên server — giá do DB tính, chỉ cần món + số lượng + tùy chọn. */
+const toOrderLine = (item: CartItem) => ({
+  product_id: item.id,
+  quantity: item.quantity,
+  option_ids: optionIdsOf(item),
+});
+
+const toReceiptItem = (item: CartItem) => ({
+  product_id: item.id,
+  product_name: lineDisplayName(item.name, item.options),
+  quantity: item.quantity,
+  price: item.price,
+});
 
 const PAYMENT_METHODS = [
   { value: "cash", label: "Tiền mặt" },
@@ -47,7 +78,10 @@ const pendingKitchenItemCount = (order: any) =>
 
 function POSContent() {
   const queryClient = useQueryClient();
-  const { isOnline, pendingCount, isSyncing, syncPendingOrders } = useOfflineSync();
+  const {
+    isOnline, pendingCount, isSyncing, syncPendingOrders,
+    rejectedOrders, retryOfflineOrder, discardOrder,
+  } = useOfflineSync();
   const [activeTab, setActiveTab] = useState<"menu" | "orders" | "tables" | "kitchen">("menu");
   const [selectedTable, setSelectedTable] = useState<any>(null);
   const [activeOrder, setActiveOrder] = useState<any>(null);
@@ -68,6 +102,7 @@ function POSContent() {
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
   const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<any>(null);
+  const [optionProduct, setOptionProduct] = useState<OptionPickerProduct | null>(null);
 
   const { data: currentUser } = useQuery({
     queryKey: ["currentUser"],
@@ -254,23 +289,36 @@ function POSContent() {
     }
   });
 
-  // Xử lý Thêm giỏ hàng
-  const addToCart = (product: any) => {
+  // Thêm một dòng vào giỏ; gộp với dòng chưa lưu cùng món + cùng tùy chọn
+  const addLine = (product: any, options: SelectedOption[], quantity: number) => {
+    const unitPrice = unitPriceOf(product.price, options);
     setCart(prevCart => {
-      const existingUnsaved = prevCart.find(item => item.id === product.id && !item.orderItemId);
+      const existingUnsaved = prevCart.find(item =>
+        item.id === product.id && !item.orderItemId && sameOptions(item.options, options)
+      );
       if (existingUnsaved) {
         return prevCart.map(item =>
-          item.lineId === existingUnsaved.lineId ? { ...item, quantity: item.quantity + 1 } : item
+          item.lineId === existingUnsaved.lineId ? { ...item, quantity: item.quantity + quantity } : item
         );
       }
       return [...prevCart, {
         lineId: `new-${product.id}-${Date.now()}`,
         id: product.id,
         name: product.name,
-        price: product.price,
-        quantity: 1,
+        price: unitPrice,
+        quantity,
+        options,
       }];
     });
+  };
+
+  // Món có nhóm tùy chọn → mở bảng chọn Size/Sốt...; món thường → thêm thẳng
+  const addToCart = (product: any) => {
+    if (product.option_groups?.length) {
+      setOptionProduct(product);
+      return;
+    }
+    addLine(product, [], 1);
   };
 
   const updateQuantity = (lineId: string, delta: number) => {
@@ -322,18 +370,29 @@ function POSContent() {
     
     // Nếu thiết bị mất mạng (Offline), lưu đơn vào LocalStorage Queue
     if (!isOnline) {
+      // Hàng đợi offline chỉ chứa đơn bán đứt. Đơn bàn đang mở / lưu nháp cần
+      // server (món đã lưu nằm trong DB) — tạo đơn offline sẽ nhân đôi món.
+      if (isDraft || activeOrder) {
+        setCheckoutError(
+          activeOrder
+            ? "Bàn này đang có đơn mở trên hệ thống — cần có mạng để thêm món hoặc thanh toán."
+            : "Đang offline: chỉ thanh toán ngay được, không lưu nháp/báo bếp."
+        );
+        return;
+      }
       const offlineOrder = saveOfflineOrder({
+        customer_id: customer?.id ?? null,
         customer_phone: customer?.phone,
         customer_name: customer?.name,
-        table_id: selectedTable?.id || null,
+        voucher_code: voucher?.code ?? null,
+        table_id: selectedTable?.id || undefined,
         payment_method: paymentMethod,
         total_amount: subtotal,
         discount_amount: discount,
         items: cart.map(item => ({
-          product_id: item.id,
-          product_name: item.name,
-          quantity: item.quantity,
-          unit_price: item.price
+          ...toOrderLine(item),
+          product_name: lineDisplayName(item.name, item.options),
+          unit_price: item.price,
         }))
       });
 
@@ -348,17 +407,13 @@ function POSContent() {
       // Hiển thị hóa đơn cho đơn offline
       setSelectedOrderForReceipt({
         id: offlineOrder.local_id,
-        date: new Date().toLocaleDateString("vi-VN"),
+        date: offlineOrder.created_at,
         customer_name: customer?.name || "Khách lẻ (Offline)",
         total_amount: subtotal,
         discount_amount: discount,
         final_amount: total,
         payment_method: paymentLabel(paymentMethod),
-        items: cart.map(item => ({
-          product_name: item.name,
-          quantity: item.quantity,
-          price: item.price
-        }))
+        items: cart.map(toReceiptItem)
       });
       setIsReceiptModalOpen(true);
       setTimeout(() => setCheckoutSuccess(""), 5000);
@@ -368,7 +423,7 @@ function POSContent() {
     if (activeOrder) {
       const newItems = cart.filter(item => !item.orderItemId);
       if (isDraft && newItems.length === 0) {
-        setCheckoutError("No new items to update this table order.");
+        setCheckoutError("Chưa có món mới để cập nhật cho đơn bàn này.");
         return;
       }
 
@@ -385,18 +440,8 @@ function POSContent() {
         total_amount: subtotal,
         discount_amount: discount,
         final_amount: total,
-        items: newItems.map(item => ({
-          product_id: item.id,
-          product_name: item.name,
-          quantity: item.quantity,
-          price: item.price,
-        })),
-        receipt_items: cart.map(item => ({
-          product_id: item.id,
-          product_name: item.name,
-          quantity: item.quantity,
-          price: item.price,
-        })),
+        items: newItems.map(toOrderLine),
+        receipt_items: cart.map(toReceiptItem),
       });
       return;
     }
@@ -404,10 +449,8 @@ function POSContent() {
     const payload = {
       customer_id: customer?.id || null,
       voucher_code: voucher?.code || null,
-      items: cart.map(item => ({
-        product_id: item.id,
-        quantity: item.quantity
-      })),
+      items: cart.map(toOrderLine),
+      receipt_items: cart.map(toReceiptItem),
       payments: isDraft ? [] : [{ method: paymentMethod, amount: total }],
       payment_method: paymentMethod,
       total_amount: subtotal,
@@ -449,7 +492,7 @@ function POSContent() {
       final_amount: order.final_amount,
       payment_method: order.payment_method,
       items: order.items.map((item: any) => ({
-        product_name: item.product_name,
+        product_name: lineDisplayName(item.product_name, item.options),
         quantity: item.quantity,
         price: item.price
       }))
@@ -473,6 +516,7 @@ function POSContent() {
           name: item.product_name,
           price: item.price,
           quantity: item.quantity,
+          options: item.options || [],
           status: item.status,
           orderItemId: item.id,
         })));
@@ -531,6 +575,9 @@ function POSContent() {
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-white">Chọn bàn</h1>
               <p className="mt-1 text-xs font-semibold text-slate-500">Chọn bàn để bắt đầu gọi món</p>
+            </div>
+            <div className="ml-auto">
+              <OfflineRejectedOrders orders={rejectedOrders} onRetry={retryOfflineOrder} onDiscard={discardOrder} />
             </div>
             <button
               onClick={handleLogout}
@@ -685,6 +732,8 @@ function POSContent() {
                   <span>{isSyncing ? "Đang sync..." : `Sync (${pendingCount})`}</span>
                 </button>
               )}
+
+              <OfflineRejectedOrders orders={rejectedOrders} onRetry={retryOfflineOrder} onDiscard={discardOrder} />
             </div>
 
             <button
@@ -755,9 +804,15 @@ function POSContent() {
                     <span className="text-sm font-bold text-slate-200 block truncate group-hover:text-indigo-400 transition-colors">
                       {product.name}
                     </span>
+                    {product.option_groups?.length > 0 && (
+                      <span className="mt-1 block truncate text-[11px] font-semibold text-slate-500">
+                        {product.option_groups.map((group: any) => group.name).join(" · ")}
+                      </span>
+                    )}
                     <div className="flex justify-between items-center mt-3">
                       <span className="text-sm font-bold text-emerald-400">
-                        {product.price.toLocaleString("vi-VN")}đ
+                        {product.option_groups?.length > 0 && <span className="mr-1 text-[10px] font-semibold text-slate-500">từ</span>}
+                        {minUnitPrice(product).toLocaleString("vi-VN")}đ
                       </span>
                       <div className="w-8 h-8 rounded-lg bg-indigo-600/10 text-indigo-400 flex items-center justify-center hover:bg-indigo-600 hover:text-white transition-all shrink-0">
                         <Plus className="w-4 h-4" />
@@ -870,6 +925,9 @@ function POSContent() {
                           <span className={`block truncate font-semibold ${item.status === "served" ? "text-emerald-300 line-through" : "text-slate-200"}`}>
                             {item.product_name}
                           </span>
+                          {item.options?.length > 0 && (
+                            <span className="block text-[11px] font-semibold text-amber-200/80">{optionSummary(item.options)}</span>
+                          )}
                           <span className="text-[10px] font-semibold text-slate-500">x{item.quantity}</span>
                         </div>
                         <button
@@ -959,6 +1017,11 @@ function POSContent() {
               <div key={item.lineId} className="flex justify-between items-center p-3 bg-slate-900/40 border border-slate-800/80 rounded-xl">
                 <div className="flex-1 min-w-0 pr-2">
                   <span className="text-sm font-semibold text-slate-200 block truncate">{item.name}</span>
+                  {item.options.length > 0 && (
+                    <span className="mt-0.5 block text-[11px] font-semibold leading-snug text-slate-400">
+                      {optionSummary(item.options)}
+                    </span>
+                  )}
                   <span className="text-xs text-emerald-400 font-bold block mt-1">{(item.price * item.quantity).toLocaleString("vi-VN")}đ</span>
                   {item.status && (
                     <span className={`mt-2 inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -1199,6 +1262,18 @@ function POSContent() {
 
       {/* Modals wrappers */}
       <ShiftModal isOpen={isShiftModalOpen} onClose={() => setIsShiftModalOpen(false)} />
+
+      {optionProduct && (
+        <ProductOptionsModal
+          key={optionProduct.id}
+          product={optionProduct}
+          onClose={() => setOptionProduct(null)}
+          onConfirm={({ options, quantity }) => {
+            addLine(optionProduct, options, quantity);
+            setOptionProduct(null);
+          }}
+        />
+      )}
       
       <ReceiptModal 
         isOpen={isReceiptModalOpen} 
