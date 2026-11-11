@@ -648,116 +648,116 @@ function POSContent() {
       <div className="flex-1 flex flex-col lg:h-full overflow-hidden">
         
         {/* Header and navigation tabs */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6 shrink-0">
-          <div>
-            <div className="flex flex-col gap-3 mb-1">
+        <div className="flex flex-col gap-3 mb-6 shrink-0">
+          {/* Hàng 1: tiêu đề + công cụ (tự xuống dòng khi hẹp). Hàng 2: tab, luôn đủ chiều ngang */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+            <div className="min-w-0">
               <h1 className="text-xl md:text-2xl font-bold text-slate-100 tracking-tight">Cửa hàng POS</h1>
-              <div className="flex max-w-[calc(100vw-2rem)] space-x-1 overflow-x-auto p-0.5 bg-slate-900 border border-slate-800 rounded-xl no-scrollbar">
-                <button
-                  onClick={() => setActiveTab("menu")}
-                  className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all ${
-                    activeTab === "menu"
-                      ? "bg-indigo-600 text-white shadow"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>Thực đơn</span>
-                </button>
-                <button
-                  onClick={() => setActiveTab("orders")}
-                  className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all ${
-                    activeTab === "orders"
-                      ? "bg-indigo-600 text-white shadow"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>Đơn hàng gần đây</span>
-                </button>
-                <button
-                  onClick={() => setActiveTab("kitchen")}
-                  className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all ${
-                    activeTab === "kitchen"
-                      ? "bg-indigo-600 text-white shadow"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  <ChefHat className="w-3.5 h-3.5" />
-                  <span>Bếp</span>
-                  {kitchenItemCount > 0 && (
-                    <span className="ml-1 rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
-                      {kitchenItemCount}
-                    </span>
-                  )}
-                </button>
-                <button
-                  onClick={() => setActiveTab("tables")}
-                  className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all ${
-                    activeTab === "tables"
-                      ? "bg-indigo-600 text-white shadow"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  <Ticket className="w-3.5 h-3.5" />
-                  <span>Tại bàn</span>
-                </button>
-              </div>
+              <p className="text-slate-500 text-xs mt-0.5">Quản lý bán hàng &amp; Chốt ca làm việc</p>
             </div>
-            <p className="text-slate-500 text-xs">Quản lý bán hàng &amp; Chốt ca làm việc</p>
+            <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 w-full sm:w-auto">
+              {/* Badge Trạng thái Kết nối Mạng Online / Offline */}
+              <div className="flex items-center space-x-2">
+                {isOnline ? (
+                  <div className="flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 dark:bg-emerald-950/40 dark:border-emerald-800/60 dark:text-emerald-400 rounded-xl text-xs font-semibold">
+                    <Wifi className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 animate-pulse" />
+                    <span>ONLINE</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center space-x-1.5 px-3 py-1.5 bg-amber-50 border border-amber-300 text-amber-800 dark:bg-amber-950/50 dark:border-amber-800/80 dark:text-amber-300 rounded-xl text-xs font-semibold">
+                    <WifiOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                    <span>OFFLINE {pendingCount > 0 && `(${pendingCount} chờ sync)`}</span>
+                  </div>
+                )}
+
+                {pendingCount > 0 && isOnline && (
+                  <button
+                    onClick={() => syncPendingOrders()}
+                    disabled={isSyncing}
+                    className="flex items-center space-x-1 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition-all shadow"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin" : ""}`} />
+                    <span>{isSyncing ? "Đang sync..." : `Sync (${pendingCount})`}</span>
+                  </button>
+                )}
+
+                <OfflineRejectedOrders orders={rejectedOrders} onRetry={retryOfflineOrder} onDiscard={discardOrder} />
+              </div>
+
+              <button
+                onClick={() => setIsShiftModalOpen(true)}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-850 text-slate-200 border border-slate-800 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-all shadow-sm shrink-0"
+              >
+                <Unlock className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Chốt/Khai ca</span>
+              </button>
+              
+              {activeTab === "menu" && (
+                <div className="relative w-full sm:w-56 xl:w-64">
+                  <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-500">
+                    <Search className="w-4 h-4" />
+                  </span>
+                  <input 
+                    type="text" 
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Tìm món ăn, trà sữa..." 
+                    className="w-full pl-10 pr-4 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              )}
+            </div>
           </div>
-          
-          <div className="flex items-center space-x-3 w-full md:w-auto">
-            {/* Badge Trạng thái Kết nối Mạng Online / Offline */}
-            <div className="flex items-center space-x-2">
-              {isOnline ? (
-                <div className="flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 dark:bg-emerald-950/40 dark:border-emerald-800/60 dark:text-emerald-400 rounded-xl text-xs font-semibold">
-                  <Wifi className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 animate-pulse" />
-                  <span>ONLINE</span>
-                </div>
-              ) : (
-                <div className="flex items-center space-x-1.5 px-3 py-1.5 bg-amber-50 border border-amber-300 text-amber-800 dark:bg-amber-950/50 dark:border-amber-800/80 dark:text-amber-300 rounded-xl text-xs font-semibold">
-                  <WifiOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                  <span>OFFLINE {pendingCount > 0 && `(${pendingCount} chờ sync)`}</span>
-                </div>
-              )}
-
-              {pendingCount > 0 && isOnline && (
-                <button
-                  onClick={() => syncPendingOrders()}
-                  disabled={isSyncing}
-                  className="flex items-center space-x-1 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition-all shadow"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin" : ""}`} />
-                  <span>{isSyncing ? "Đang sync..." : `Sync (${pendingCount})`}</span>
-                </button>
-              )}
-
-              <OfflineRejectedOrders orders={rejectedOrders} onRetry={retryOfflineOrder} onDiscard={discardOrder} />
-            </div>
-
+          <div className="flex w-fit max-w-full self-start space-x-1 overflow-x-auto p-0.5 bg-slate-900 border border-slate-800 rounded-xl no-scrollbar">
             <button
-              onClick={() => setIsShiftModalOpen(true)}
-              className="px-4 py-2 bg-slate-900 hover:bg-slate-850 text-slate-200 border border-slate-800 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-all shadow-sm shrink-0"
+              onClick={() => setActiveTab("menu")}
+              className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all ${
+                activeTab === "menu"
+                  ? "bg-indigo-600 text-white shadow"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
             >
-              <Unlock className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Chốt/Khai ca</span>
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Thực đơn</span>
             </button>
-            
-            {activeTab === "menu" && (
-              <div className="relative w-full md:w-64">
-                <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-500">
-                  <Search className="w-4 h-4" />
+            <button
+              onClick={() => setActiveTab("orders")}
+              className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all ${
+                activeTab === "orders"
+                  ? "bg-indigo-600 text-white shadow"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Đơn hàng gần đây</span>
+            </button>
+            <button
+              onClick={() => setActiveTab("kitchen")}
+              className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all ${
+                activeTab === "kitchen"
+                  ? "bg-indigo-600 text-white shadow"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <ChefHat className="w-3.5 h-3.5" />
+              <span>Bếp</span>
+              {kitchenItemCount > 0 && (
+                <span className="ml-1 rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
+                  {kitchenItemCount}
                 </span>
-                <input 
-                  type="text" 
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Tìm món ăn, trà sữa..." 
-                  className="w-full pl-10 pr-4 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-            )}
+              )}
+            </button>
+            <button
+              onClick={() => setActiveTab("tables")}
+              className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all ${
+                activeTab === "tables"
+                  ? "bg-indigo-600 text-white shadow"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Ticket className="w-3.5 h-3.5" />
+              <span>Tại bàn</span>
+            </button>
           </div>
         </div>
 
@@ -784,7 +784,7 @@ function POSContent() {
             {/* Product Cards Grid */}
             {/* auto-rows-max: hàng cao đúng bằng thẻ. Không có nó, lưới bị giới hạn
                 chiều cao sẽ nén các hàng (thẻ overflow-hidden có min-height 0) → thẻ đè nhau */}
-            <div className="flex-1 overflow-y-auto pr-1 grid auto-rows-max content-start grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 pb-28 lg:pb-8">
+            <div className="flex-1 overflow-y-auto pr-1 grid auto-rows-max content-start grid-cols-2 md:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3 md:gap-4 pb-28 lg:pb-8">
               {filteredProducts?.map((product: any) => (
                 <div 
                   key={product.id}
@@ -798,11 +798,11 @@ function POSContent() {
                       alt={product.name} 
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
-                    <div className="absolute top-2 right-2 bg-slate-900/80 backdrop-blur px-2.5 py-1 rounded-lg text-[10px] text-indigo-400 font-bold border border-slate-800">
+                    <div className="absolute top-2 right-2 bg-slate-900/90 backdrop-blur px-2.5 py-1 rounded-lg text-[10px] text-indigo-700 dark:text-indigo-300 font-bold border border-slate-800/60 shadow-sm">
                       {product.category}
                     </div>
                   </div>
-                  <div className="p-4 flex flex-col">
+                  <div className="p-3 md:p-4 flex flex-col">
                     <span className="text-sm font-bold text-slate-200 block truncate group-hover:text-indigo-400 transition-colors">
                       {product.name}
                     </span>
@@ -811,8 +811,8 @@ function POSContent() {
                         {product.option_groups.map((group: any) => group.name).join(" · ")}
                       </span>
                     )}
-                    <div className="flex justify-between items-center mt-3">
-                      <span className="text-sm font-bold text-emerald-400">
+                    <div className="flex justify-between items-center gap-2 mt-3">
+                      <span className="min-w-0 truncate text-sm font-bold text-emerald-600 dark:text-emerald-400">
                         {product.option_groups?.length > 0 && <span className="mr-1 text-[10px] font-semibold text-slate-500">từ</span>}
                         {minUnitPrice(product).toLocaleString("vi-VN")}đ
                       </span>
@@ -983,7 +983,7 @@ function POSContent() {
       </div>
 
       {/* Right Area: Cart Checkout Drawer */}
-      <div id="pos-cart" className="w-full lg:w-[380px] glass-panel border border-slate-900 rounded-2xl lg:h-full flex flex-col shrink-0 overflow-hidden scroll-mt-4">
+      <div id="pos-cart" className="w-full lg:w-[320px] xl:w-[360px] 2xl:w-[380px] glass-panel border border-slate-900 rounded-2xl lg:h-full flex flex-col shrink-0 overflow-hidden scroll-mt-4">
         
         {/* Header info */}
         <div className="px-6 py-6 border-b border-slate-800 flex items-center space-x-2 text-slate-100 shrink-0 bg-slate-950/20">
@@ -1202,14 +1202,14 @@ function POSContent() {
             <button
               disabled={cart.length === 0 || createOrderMutation.isPending}
               onClick={() => handleCheckout(true)}
-              className="bg-slate-800 hover:bg-slate-700 disabled:bg-slate-900 disabled:text-slate-650 text-white font-bold py-3.5 rounded-xl transition-all text-xs flex justify-center items-center"
+              className="bg-slate-800 hover:bg-slate-700 disabled:bg-slate-850 disabled:text-slate-500 disabled:border disabled:border-slate-800 text-slate-100 font-bold py-3.5 rounded-xl transition-all text-xs flex justify-center items-center"
             >
               Lưu nháp (Bàn)
             </button>
             <button
               disabled={cart.length === 0 || createOrderMutation.isPending}
               onClick={() => handleCheckout(true, true)}
-              className="bg-amber-600 hover:bg-amber-500 disabled:bg-slate-900 disabled:text-slate-650 text-white font-bold py-3.5 rounded-xl transition-all text-xs flex justify-center items-center gap-1.5"
+              className="bg-amber-600 hover:bg-amber-500 disabled:bg-slate-850 disabled:text-slate-500 disabled:border disabled:border-slate-800 disabled:shadow-none text-white font-bold py-3.5 rounded-xl transition-all text-xs flex justify-center items-center gap-1.5"
             >
               <Send className="w-3.5 h-3.5" />
               <span>Báo bếp</span>
@@ -1217,7 +1217,7 @@ function POSContent() {
             <button
               disabled={cart.length === 0 || createOrderMutation.isPending}
               onClick={() => handleCheckout(false)}
-              className="bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-900 disabled:text-slate-650 text-white font-bold py-3.5 rounded-xl shadow-lg shadow-emerald-600/10 hover:shadow-emerald-500/20 transition-all text-xs flex justify-center items-center"
+              className="bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-850 disabled:text-slate-500 disabled:border disabled:border-slate-800 disabled:shadow-none text-white font-bold py-3.5 rounded-xl shadow-lg shadow-emerald-600/10 hover:shadow-emerald-500/20 transition-all text-xs flex justify-center items-center"
             >
               {createOrderMutation.isPending ? (
                 <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
@@ -1247,11 +1247,11 @@ function POSContent() {
           setActiveTab("orders");
           window.scrollTo({ top: 0, behavior: "smooth" });
         }}
-        className={`fixed right-4 z-50 flex h-12 w-12 items-center justify-center rounded-full border text-white shadow-2xl lg:hidden ${
+        className={`fixed right-4 z-50 flex h-12 w-12 items-center justify-center rounded-full border shadow-2xl lg:hidden ${
           cartItemCount > 0 && showFloatingCart
             ? "bottom-[calc(env(safe-area-inset-bottom)+4.75rem)]"
             : "bottom-[calc(env(safe-area-inset-bottom)+1rem)]"
-        } border-slate-700 bg-slate-900 shadow-slate-950/40`}
+        } border-slate-700 bg-slate-900 text-slate-200 shadow-slate-950/40`}
         title={isStaff ? "Xem đơn hôm nay" : "Xem lịch sử đơn"}
       >
         <Clock className="h-5 w-5" />

@@ -294,17 +294,17 @@ export default function MenuOptionsPage() {
             Tạo nhóm tùy chọn như Size, Sốt, Topping — mỗi lựa chọn có giá cộng thêm — rồi gắn vào món.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex shrink-0 gap-2">
           <button
             onClick={() => { setProductError(""); setShowAddProduct(true); }}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-slate-700"
+            className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-slate-200 transition-colors hover:border-slate-700"
           >
             <UtensilsCrossed className="h-3.5 w-3.5" />
             <span>Thêm món</span>
           </button>
           <button
             onClick={openNewGroup}
-            className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow transition-colors hover:bg-indigo-500"
+            className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-white shadow transition-colors hover:bg-indigo-500"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Thêm nhóm tùy chọn</span>

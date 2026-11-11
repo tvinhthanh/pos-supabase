@@ -7,17 +7,23 @@
   --background: #f8fafc;
   --foreground: #090d16;
   
-  --slate-950: #f8fafc;
-  --slate-900: #ffffff;
-  --slate-850: #f1f5f9;
-  --slate-800: #e2e8f0;
-  --slate-700: #cbd5e1;
-  --slate-600: #94a3b8;
-  --slate-500: #64748b;
-  --slate-400: #475569;
-  --slate-300: #334155;
-  --slate-200: #1e293b;
-  --slate-100: #0f172a;
+  --slate-950: 248 250 252;
+  --slate-900: 255 255 255;
+  --slate-850: 241 245 249;
+  --slate-800: 226 232 240;
+  --slate-700: 203 213 225;
+  --slate-600: 148 163 184;
+  --slate-500: 100 116 139;
+  --slate-400: 71 85 105;
+  --slate-300: 51 65 85;
+  --slate-200: 30 41 59;
+  --slate-100: 15 23 42;
+  /* mức trung gian (app có dùng slate-250/350/450/650/750) */
+  --slate-250: 40 53 72;
+  --slate-350: 61 75 95;
+  --slate-450: 86 101 122;
+  --slate-650: 176 188 203;
+  --slate-750: 214 222 232;
   
   --glass-panel-bg: rgba(255, 255, 255, 0.75);
   --glass-panel-border: rgba(15, 23, 42, 0.08);
@@ -35,17 +41,23 @@
   --background: #070913;
   --foreground: #f8fafc;
   
-  --slate-950: #070913;
-  --slate-900: #0a0f1d;
-  --slate-850: #12192c;
-  --slate-800: #1e293b;
-  --slate-700: #334155;
-  --slate-600: #475569;
-  --slate-500: #64748b;
-  --slate-400: #94a3b8;
-  --slate-300: #cbd5e1;
-  --slate-200: #e2e8f0;
-  --slate-100: #f8fafc;
+  --slate-950: 7 9 19;
+  --slate-900: 10 15 29;
+  --slate-850: 18 25 44;
+  --slate-800: 30 41 59;
+  --slate-700: 51 65 85;
+  --slate-600: 71 85 105;
+  --slate-500: 100 116 139;
+  --slate-400: 148 163 184;
+  --slate-300: 203 213 225;
+  --slate-200: 226 232 240;
+  --slate-100: 248 250 252;
+  /* mức trung gian (app có dùng slate-250/350/450/650/750) */
+  --slate-250: 214 222 232;
+  --slate-350: 176 188 203;
+  --slate-450: 124 139 161;
+  --slate-650: 61 75 95;
+  --slate-750: 40 53 72;
   
   --glass-panel-bg: rgba(10, 15, 30, 0.75);
   --glass-panel-border: rgba(255, 255, 255, 0.06);
@@ -76,12 +88,12 @@ body {
   background: var(--background);
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--slate-800);
+  background: rgb(var(--slate-800));
   border-radius: 9999px;
   border: 2px solid var(--background);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--slate-500);
+  background: rgb(var(--slate-500));
 }
 
 /* Glassmorphism Panel (Sidebar, Header, Modals) */
@@ -107,7 +119,7 @@ body {
 }
 
 .glass-card:hover {
-  background: var(--slate-900);
+  background: rgb(var(--slate-900));
   border-color: rgba(99, 102, 241, 0.3);
   transform: translateY(-4px);
   box-shadow: 0 20px 40px -15px rgba(99, 102, 241, 0.15), 0 0 15px rgba(99, 102, 241, 0.05);
@@ -145,8 +157,8 @@ body {
 /* Input Fields styling overrides */
 input[type="text"], input[type="number"], input[type="password"], input[type="date"], select, textarea {
   border-radius: 12px !important;
-  background-color: var(--slate-900) !important;
-  border-color: var(--slate-800) !important;
+  background-color: rgb(var(--slate-900)) !important;
+  border-color: rgb(var(--slate-800)) !important;
   color: var(--foreground) !important;
   transition: all 0.2s ease-in-out;
 }

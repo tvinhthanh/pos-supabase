@@ -38,6 +38,8 @@ export default function Header({ onMenuToggle }: HeaderProps) {
         return "Công nợ & NCC";
       case "/reports":
         return "Báo cáo & Thuế";
+      case "/menu":
+        return "Thực đơn & Tùy chọn";
       case "/users":
         return "Nhân viên";
       case "/tables":
