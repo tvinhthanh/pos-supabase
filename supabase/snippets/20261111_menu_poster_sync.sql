@@ -4,7 +4,7 @@
 --
 -- 1. Nem chua rán: size L 68k (đang 70k) → L +33.000
 -- 2. Nem chua phô mai: thêm size M 45k / L 88k, gom chung danh mục "Nem chua rán"
--- 3. Combo 100k mới: đùi gà + sốt tự chọn (5 loại, không phụ thu)
+-- 3. Combo 100k mới: chọn sốt đùi gà + sốt gà viên (5 loại mỗi nhóm, không phụ thu)
 -- 4. Tên sốt theo poster: Hàn ngọt / Hàn cay / Kem mayo
 -- 5. Gom danh mục "Xiên que 10k" + "Xiên que 15k" → "Xiên que" (giá giữ nguyên)
 -- 6. "Gà viên muối cay" thành 1 vị của Gà viên
@@ -73,6 +73,16 @@ begin
 
   insert into public.option_groups (organization_id, branch_id, name, min_select, max_select, sort_order)
   values (v_org, v_branch, 'Sốt đùi gà combo', 1, 1, 0) returning id into v_gid;
+  insert into public.option_items (group_id, name, price_delta, sort_order) values
+    (v_gid, 'Sốt Hàn ngọt', 0, 0),
+    (v_gid, 'Sốt Hàn cay', 0, 1),
+    (v_gid, 'Sốt phô mai', 0, 2),
+    (v_gid, 'Sốt kem mayo', 0, 3),
+    (v_gid, 'Sốt mù tạt mật ong', 0, 4);
+  insert into public.product_option_groups (product_id, group_id) values (v_pid, v_gid);
+
+  insert into public.option_groups (organization_id, branch_id, name, min_select, max_select, sort_order)
+  values (v_org, v_branch, 'Sốt gà viên combo', 1, 1, 1) returning id into v_gid;
   insert into public.option_items (group_id, name, price_delta, sort_order) values
     (v_gid, 'Sốt Hàn ngọt', 0, 0),
     (v_gid, 'Sốt Hàn cay', 0, 1),
