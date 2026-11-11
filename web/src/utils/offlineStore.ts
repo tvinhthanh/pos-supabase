@@ -5,21 +5,47 @@ export interface OfflineOrderItem {
   product_name: string;
   quantity: number;
   unit_price: number;
+  option_ids?: number[];
   note?: string;
 }
 
+/**
+ * pending_sync / failed (lỗi mạng tạm thời) → tự đồng bộ lại.
+ * rejected → server từ chối vì dữ liệu (tùy chọn ngừng dùng, voucher hết hạn,
+ * lệch tiền...) — KHÔNG tự gửi lại; nhân viên xem lý do rồi thử lại hoặc bỏ đơn.
+ */
+export type OfflineOrderStatus = "pending_sync" | "syncing" | "synced" | "failed" | "rejected";
+
 export interface OfflineOrder {
-  local_id: string; // Mã đơn local tạm thời (VD: OFF-1722000000-123)
+  local_id: string; // Mã đơn local, dùng làm offline_ref chống tạo trùng khi gửi lại
   created_at: string;
+  customer_id?: number | null;
   customer_phone?: string;
   customer_name?: string;
+  voucher_code?: string | null;
   table_id?: number;
   payment_method: string;
   total_amount: number;
   discount_amount: number;
+  /** Số tiền thực thu của khách = total_amount - discount_amount */
+  final_amount: number;
   items: OfflineOrderItem[];
-  status: "pending_sync" | "syncing" | "synced" | "failed";
+  status: OfflineOrderStatus;
   error_message?: string;
+}
+
+/** Id đủ ngẫu nhiên để nhiều máy POS cùng chi nhánh không đụng nhau. */
+export function newLocalId(prefix = "OFF"): string {
+  const uuid =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID() // chỉ có trên https / localhost
+      : Array.from(
+          typeof crypto !== "undefined" && crypto.getRandomValues
+            ? crypto.getRandomValues(new Uint8Array(16))
+            : Array.from({ length: 16 }, () => Math.floor(Math.random() * 256)),
+          (b) => b.toString(16).padStart(2, "0")
+        ).join("");
+  return `${prefix}-${uuid}`;
 }
 
 const PENDING_ORDERS_KEY = "melio_offline_pending_orders";
@@ -69,8 +95,10 @@ export function getCachedCatalog(): {
  * Lưu 1 đơn hàng tạo khi Offline vào Queue chờ đồng bộ
  */
 export function saveOfflineOrder(orderInput: {
+  customer_id?: number | null;
   customer_phone?: string;
   customer_name?: string;
+  voucher_code?: string | null;
   table_id?: number;
   payment_method: string;
   total_amount: number;
@@ -81,16 +109,18 @@ export function saveOfflineOrder(orderInput: {
     throw new Error("Window environment is not available");
   }
 
-  const localId = `OFF-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   const newOrder: OfflineOrder = {
-    local_id: localId,
+    local_id: newLocalId(),
     created_at: new Date().toISOString(),
+    customer_id: orderInput.customer_id ?? null,
     customer_phone: orderInput.customer_phone,
     customer_name: orderInput.customer_name,
+    voucher_code: orderInput.voucher_code ?? null,
     table_id: orderInput.table_id,
     payment_method: orderInput.payment_method,
     total_amount: orderInput.total_amount,
     discount_amount: orderInput.discount_amount,
+    final_amount: Math.max(0, orderInput.total_amount - orderInput.discount_amount),
     items: orderInput.items,
     status: "pending_sync",
   };
@@ -127,7 +157,7 @@ export function getPendingOrders(): OfflineOrder[] {
  */
 export function updateOfflineOrdersStatus(
   localIds: string[],
-  status: "pending_sync" | "syncing" | "synced" | "failed",
+  status: OfflineOrderStatus,
   errorMessage?: string
 ) {
   if (typeof window === "undefined") return;
@@ -150,5 +180,12 @@ export function removeSyncedOrders(syncedLocalIds: string[]) {
   const remaining = orders.filter(
     (ord) => !syncedLocalIds.includes(ord.local_id) && ord.status !== "synced"
   );
+  localStorage.setItem(PENDING_ORDERS_KEY, JSON.stringify(remaining));
+}
+
+/** Bỏ hẳn một đơn offline khỏi hàng đợi (nhân viên xác nhận không đồng bộ nữa). */
+export function discardOfflineOrder(localId: string) {
+  if (typeof window === "undefined") return;
+  const remaining = getPendingOrders().filter((ord) => ord.local_id !== localId);
   localStorage.setItem(PENDING_ORDERS_KEY, JSON.stringify(remaining));
 }
