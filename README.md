@@ -86,3 +86,42 @@ supabase start
 supabase db reset          # applies migrations in supabase/migrations
 cd web && npm install && cp .env.example .env.local && npm run dev
 ```
+
+Local demo users (after `db reset`): `psql … -f supabase/seed.local.sql` creates
+`owner@pos.local` / `ownerpassword` (also `staff`, `superadmin`).
+
+## Checks
+
+CI (`.github/workflows/ci.yml`) runs on every push and PR:
+
+```bash
+supabase db start && supabase test db                 # migrations from scratch + pgTAP
+supabase db lint --schema public,app --level error
+cd web && npx tsc --noEmit -p . && npm run lint && npm run build
+```
+
+## Deploying to production
+
+```bash
+supabase db push                                       # new migrations
+supabase functions deploy manage-branch-user
+```
+
+**Every migration must start with `set client_encoding = 'UTF8';`.** Pushing from
+a Windows terminal otherwise uses WIN1252 and silently stores Vietnamese text as
+mojibake ("Quyền" → "Quyá»n") inside functions, enums and defaults —
+`20261111000400_fix_vietnamese_encoding_drift.sql` repairs the batch that was
+damaged this way.
+
+To check production against the repo (read-only):
+
+```bash
+supabase db diff --linked --schema public,app          # should list only unpushed work
+```
+
+## Web code layout
+
+- `web/src/utils/rpc.ts` — typed calls to Supabase RPCs. **New code goes here.**
+- `web/src/utils/api.ts` — legacy adapter that maps the old FastAPI REST paths
+  (`/api/v1/...`) onto Supabase. Being retired route by route; don't add routes.
+- `web/src/components/pos/` — POS tabs split out of `app/pos/page.tsx`.
