@@ -2,7 +2,8 @@
 
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import api from "@/utils/api";
+import api, { supabase } from "@/utils/api";
+import { PIN_MAX, PIN_MIN } from "@/utils/pinLock";
 import { CASH_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, type PaymentMethod } from "@/utils/enums";
 import {
   Users, Plus, Trash2, Edit, User, ShieldCheck, 
@@ -14,6 +15,15 @@ import { toast } from "@/components/Toaster";
 // Phải khớp với ràng buộc trong Edge Function manage-branch-user và cấu hình
 // Auth (docs/06: minimum password length ≥ 10).
 const MIN_PASSWORD_LENGTH = 10;
+
+const PIN_PATTERN = new RegExp(`^[0-9]{${PIN_MIN},${PIN_MAX}}$`);
+const PIN_ERROR = `Mã PIN phải gồm ${PIN_MIN}–${PIN_MAX} chữ số.`;
+
+// Đặt (pin = chuỗi số) hoặc xóa (pin = null) mã PIN khóa màn hình của một tài khoản.
+async function setUserPin(userId: string, pin: string | null) {
+  const { error } = await supabase.rpc("set_user_pin", { p_user_id: userId, p_pin: pin });
+  if (error) throw new Error(error.message);
+}
 
 // toISOString() quy về UTC nên ở +07 mốc nửa đêm bị lùi 1 ngày.
 const toDateInput = (date: Date) =>
@@ -53,6 +63,7 @@ export default function UserManagement() {
   const [addFullName, setAddFullName] = useState("");
   const [addRole, setAddRole] = useState("staff");
   const [addHourlyRate, setAddHourlyRate] = useState<number>(20000);
+  const [addPin, setAddPin] = useState("");
 
   // Edit User form state
   const [editPassword, setEditPassword] = useState("");
@@ -60,6 +71,8 @@ export default function UserManagement() {
   const [editRole, setEditRole] = useState("staff");
   const [editIsActive, setEditIsActive] = useState(true);
   const [editHourlyRate, setEditHourlyRate] = useState<number>(20000);
+  const [editPin, setEditPin] = useState("");
+  const [editClearPin, setEditClearPin] = useState(false);
 
   // Kỳ tính lương — mặc định tháng hiện tại
   const [payFrom, setPayFrom] = useState(
@@ -92,15 +105,24 @@ export default function UserManagement() {
 
   // Mutations
   const addUserMutation = useMutation({
-    mutationFn: async (payload: any) => {
+    mutationFn: async ({ pin, ...payload }: any) => {
       const res = await api.post("/api/v1/auth/register", payload);
-      return res.data;
+      let pinError = "";
+      if (pin && res.data?.user_id) {
+        try {
+          await setUserPin(res.data.user_id, pin);
+        } catch (err: any) {
+          pinError = err.message;
+        }
+      }
+      return { ...res.data, pinError };
     },
-    onSuccess: () => {
+    onSuccess: (data: any) => {
       setShowAddModal(false);
       resetAddForm();
       queryClient.invalidateQueries({ queryKey: ["users"] });
-      toast.success("Tạo tài khoản người dùng thành công!");
+      if (data?.pinError) toast.error(`Đã tạo tài khoản nhưng chưa đặt được mã PIN: ${data.pinError}`);
+      else toast.success("Tạo tài khoản người dùng thành công!");
     },
     onError: (err: any) => {
       setErrorMessage(err.response?.data?.detail || "Không thể tạo tài khoản.");
@@ -108,8 +130,17 @@ export default function UserManagement() {
   });
 
   const editUserMutation = useMutation({
-    mutationFn: async ({ id, payload }: { id: string; payload: any }) => {
+    mutationFn: async ({ id, payload, pin }: { id: string; payload: any; pin?: string | null }) => {
       const res = await api.patch(`/api/v1/auth/users/${id}`, payload);
+      // undefined = giữ nguyên PIN; null = xóa PIN; chuỗi = đặt PIN mới
+      if (pin !== undefined) {
+        try {
+          await setUserPin(id, pin);
+        } catch (err: any) {
+          err.response = { data: { detail: `Đã lưu thông tin nhưng chưa đổi được mã PIN: ${err.message}` } };
+          throw err;
+        }
+      }
       return res.data;
     },
     onSuccess: () => {
@@ -168,6 +199,7 @@ export default function UserManagement() {
     setAddFullName("");
     setAddRole("staff");
     setAddHourlyRate(20000);
+    setAddPin("");
     setErrorMessage("");
   };
 
@@ -177,6 +209,8 @@ export default function UserManagement() {
     setEditRole("staff");
     setEditIsActive(true);
     setEditHourlyRate(20000);
+    setEditPin("");
+    setEditClearPin(false);
     setSelectedUser(null);
     setErrorMessage("");
   };
@@ -191,7 +225,12 @@ export default function UserManagement() {
       setErrorMessage(`Mật khẩu phải có ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
       return;
     }
+    if (addPin && !PIN_PATTERN.test(addPin)) {
+      setErrorMessage(PIN_ERROR);
+      return;
+    }
     addUserMutation.mutate({
+      pin: addPin || null,
       username: addUsername,
       password: addPassword,
       full_name: addFullName,
@@ -207,6 +246,8 @@ export default function UserManagement() {
     setEditIsActive(user.is_active);
     setEditHourlyRate(user.hourly_rate || 20000);
     setEditPassword("");
+    setEditPin("");
+    setEditClearPin(false);
     setShowEditModal(true);
   };
 
@@ -216,6 +257,10 @@ export default function UserManagement() {
     
     if (editPassword.trim() && editPassword.length < MIN_PASSWORD_LENGTH) {
       setErrorMessage(`Mật khẩu phải có ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
+      return;
+    }
+    if (editPin && !PIN_PATTERN.test(editPin)) {
+      setErrorMessage(PIN_ERROR);
       return;
     }
 
@@ -231,7 +276,8 @@ export default function UserManagement() {
 
     editUserMutation.mutate({
       id: selectedUser.id,
-      payload
+      payload,
+      pin: editClearPin ? null : editPin || undefined,
     });
   };
 
@@ -529,6 +575,19 @@ export default function UserManagement() {
                   required
                 />
               </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-400">Mã PIN khóa màn hình ({PIN_MIN}–{PIN_MAX} số, để trống thì nhân viên tự tạo khi đăng nhập)</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={PIN_MAX}
+                  value={addPin}
+                  onChange={(e) => setAddPin(e.target.value.replace(/\D/g, ""))}
+                  placeholder="VD: 1234"
+                  className="w-full px-4 py-2.5 bg-slate-950 border border-slate-850 rounded-xl text-xs text-white placeholder-slate-600 tracking-[0.4em] font-mono focus:outline-none focus:border-indigo-500"
+                />
+              </div>
 
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-400">Họ và Tên đầy đủ*</label>
@@ -644,6 +703,28 @@ export default function UserManagement() {
                   placeholder="Nhập mật khẩu mới bảo mật..."
                   className="w-full px-4 py-2.5 bg-slate-950 border border-slate-850 rounded-xl text-xs text-white placeholder-slate-650 focus:outline-none focus:border-indigo-500"
                 />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-400">Mã PIN khóa màn hình mới (để trống nếu giữ nguyên)</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={PIN_MAX}
+                  value={editPin}
+                  disabled={editClearPin}
+                  onChange={(e) => setEditPin(e.target.value.replace(/\D/g, ""))}
+                  placeholder={`${PIN_MIN}–${PIN_MAX} chữ số`}
+                  className="w-full px-4 py-2.5 bg-slate-950 border border-slate-850 rounded-xl text-xs text-white placeholder-slate-600 tracking-[0.4em] font-mono focus:outline-none focus:border-indigo-500 disabled:opacity-40"
+                />
+                <label className="flex items-center gap-2 text-[11px] text-slate-500">
+                  <input
+                    type="checkbox"
+                    checked={editClearPin}
+                    onChange={(e) => { setEditClearPin(e.target.checked); if (e.target.checked) setEditPin(""); }}
+                  />
+                  Xóa mã PIN (nhân viên quên PIN) — lần mở khóa tới sẽ tự tạo PIN mới
+                </label>
               </div>
 
               <div className="space-y-1.5">

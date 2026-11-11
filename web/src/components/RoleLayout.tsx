@@ -5,11 +5,14 @@ import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 
 import AdminLayout from "@/components/AdminLayout";
-import PinLock from "@/components/PinLock";
+import ScreenLock from "@/components/ScreenLock";
 import api from "@/utils/api";
 
 type CurrentUser = {
+  id: string;
   role: string;
+  username?: string | null;
+  full_name?: string | null;
 };
 
 const PUBLIC_PATHS = new Set<string>();
@@ -62,13 +65,18 @@ export default function RoleLayout({ children }: { children: React.ReactNode }) 
     );
   }
 
-  if (isStaff) {
+  if (!user) {
     return <>{children}</>;
   }
 
+  // Khóa màn hình bằng PIN của chính tài khoản đang đăng nhập (mọi trang, kể cả POS).
+  if (isStaff) {
+    return <ScreenLock key={user.id} user={user}>{children}</ScreenLock>;
+  }
+
   return (
-    <AdminLayout>
-      <PinLock>{children}</PinLock>
-    </AdminLayout>
+    <ScreenLock key={user.id} user={user}>
+      <AdminLayout>{children}</AdminLayout>
+    </ScreenLock>
   );
 }

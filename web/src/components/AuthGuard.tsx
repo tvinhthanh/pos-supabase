@@ -5,6 +5,7 @@ import { Coffee, KeyRound, User, Lock, AlertCircle, Eye, EyeOff } from "lucide-r
 import { usePathname } from "next/navigation";
 
 import api, { supabase } from "@/utils/api";
+import { markUnlocked } from "@/utils/pinLock";
 
 const PUBLIC_PATHS = new Set<string>();
 
@@ -68,6 +69,8 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
       const res = await api.post("/api/v1/auth/login", formData);
       const accessToken = res.data.access_token;
       localStorage.setItem("melio_token", accessToken);
+      // Vừa nhập mật khẩu xong thì không bắt nhập PIN lại ngay.
+      if (res.data.user?.id) markUnlocked(res.data.user.id);
       setToken(accessToken);
     } catch (err: any) {
       setError(err.response?.data?.detail || err.message || "Đăng nhập thất bại. Kiểm tra tài khoản, mật khẩu và kết nối Supabase.");
