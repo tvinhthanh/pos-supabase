@@ -48,6 +48,10 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
+      # Lock file được tạo bằng npm 11; npm 10 (mặc định của Node 22) đọc lệch
+      # các optional dep (@emnapi/*) và làm `npm ci` báo lock file không khớp.
+      - run: npm install -g npm@11.6.1
+
       - run: npm ci
 
       - name: Type-check
