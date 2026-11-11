@@ -1,8 +1,7 @@
 "use client";
 
-import React, { useRef } from "react";
+import React, { useMemo } from "react";
 import { Check, Printer, X } from "lucide-react";
-import useVietnameseText from "@/hooks/useVietnameseText";
 import { normalizeVietnameseText } from "@/utils/text";
 
 interface ReceiptItem {
@@ -30,178 +29,193 @@ interface ReceiptModalProps {
 
 const STORE_INFO = {
   name: "OK, BÉE!",
-  tagline: "GÀ RÁN - ĂN VẶT HÓC MÔN",
-  address: "Hóc Môn, TP. Hồ Chí Minh",
-  phone: "0987.654.321",
+  tagline: "GÀ RÁN · ĂN VẶT",
+  address: "13/4, tổ 8, Ấp Tiền Lân, Bà Điểm, Hóc Môn",
+  landmark: "(Ngã 4 Bà Điểm - Hóc Môn)",
+  phone: "0793 833 936",
+  // Đặt file logo tại web/public/brand/logo.png. Thiếu file thì bill tự ẩn logo.
+  logo: "/brand/logo.png",
+  thanks: ["Chúc quý khách ngon miệng", "và có trải nghiệm tuyệt vời!"],
+  slogan: "Ăn là ghiền!",
 };
 
+const money = (value: number) => `${Math.round(Number(value) || 0).toLocaleString("vi-VN")}đ`;
+
+const escapeHtml = (value: unknown) =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+const formatDate = (value: string) => {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+/**
+ * CSS dùng chung cho xem trước và bản in (khổ giấy nhiệt 80mm).
+ * Mọi class có tiền tố .rc- và chỉ có hiệu lực trong .rc → không đụng Tailwind.
+ */
+const RECEIPT_CSS = `
+.rc { width: 72mm; max-width: 100%; margin: 0 auto; background: #fff; color: #000;
+  font-family: "Segoe UI", Roboto, Arial, sans-serif; font-size: 12px; line-height: 1.35; }
+.rc * { box-sizing: border-box; }
+.rc-center { text-align: center; }
+.rc-logo { display: block; width: 30mm; height: 30mm; object-fit: contain; margin: 0 auto 4px; }
+.rc-name { font-size: 20px; font-weight: 800; letter-spacing: .5px; margin: 0; }
+.rc-tag { font-size: 11px; font-weight: 700; letter-spacing: 2px; margin: 1px 0 4px; }
+.rc-muted { font-size: 11px; margin: 1px 0; }
+.rc-title { font-size: 14px; font-weight: 800; letter-spacing: 1px; margin: 0 0 6px; }
+.rc-hr { border: 0; border-top: 1px dashed #000; margin: 8px 0; }
+.rc-hr2 { border: 0; border-top: 3px double #000; margin: 8px 0; }
+.rc-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.rc-row > :last-child { text-align: right; white-space: nowrap; }
+.rc-meta { font-size: 11px; }
+.rc-meta .rc-row { padding: 1px 0; }
+.rc-item { padding: 4px 0; }
+.rc-item + .rc-item { border-top: 1px dotted #999; }
+.rc-item-name { font-weight: 700; word-break: break-word; }
+.rc-item-sub { font-size: 11px; color: #222; }
+.rc-sum .rc-row { padding: 1px 0; }
+.rc-total { font-size: 17px; font-weight: 800; padding-top: 2px; }
+.rc-thanks { font-size: 11px; font-style: italic; margin: 1px 0; }
+.rc-slogan { font-size: 13px; font-weight: 800; margin-top: 6px; }
+`;
+
+function buildReceiptHtml(order: ReceiptData) {
+  const items = order.items
+    .map((item) => {
+      const name = escapeHtml(normalizeVietnameseText(item.product_name));
+      return `
+        <div class="rc-item">
+          <div class="rc-item-name">${name}</div>
+          <div class="rc-row rc-item-sub">
+            <span>${item.quantity} x ${money(item.price)}</span>
+            <span>${money(item.price * item.quantity)}</span>
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  const discount =
+    order.discount_amount > 0
+      ? `<div class="rc-row"><span>Giảm giá</span><span>-${money(order.discount_amount)}</span></div>`
+      : "";
+
+  return `
+    <div class="rc">
+      <div class="rc-center">
+        <img class="rc-logo" src="${STORE_INFO.logo}" alt="" onerror="this.style.display='none'" />
+        <p class="rc-name">${escapeHtml(STORE_INFO.name)}</p>
+        <p class="rc-tag">${escapeHtml(STORE_INFO.tagline)}</p>
+        <p class="rc-muted">${escapeHtml(STORE_INFO.address)}</p>
+        <p class="rc-muted">${escapeHtml(STORE_INFO.landmark)}</p>
+        <p class="rc-muted">Hotline: <b>${escapeHtml(STORE_INFO.phone)}</b></p>
+      </div>
+
+      <hr class="rc-hr" />
+      <p class="rc-title rc-center">HÓA ĐƠN BÁN HÀNG</p>
+      <div class="rc-meta">
+        <div class="rc-row"><span>Số HĐ</span><b>#${escapeHtml(order.id)}</b></div>
+        <div class="rc-row"><span>Thời gian</span><span>${escapeHtml(formatDate(order.date))}</span></div>
+        <div class="rc-row"><span>Khách hàng</span><span>${escapeHtml(normalizeVietnameseText(order.customer_name || "Khách vãng lai"))}</span></div>
+        <div class="rc-row"><span>Thanh toán</span><span>${escapeHtml(normalizeVietnameseText(order.payment_method || ""))}</span></div>
+      </div>
+
+      <hr class="rc-hr" />
+      ${items}
+      <hr class="rc-hr" />
+
+      <div class="rc-sum">
+        <div class="rc-row"><span>Tạm tính</span><span>${money(order.total_amount)}</span></div>
+        ${discount}
+      </div>
+      <hr class="rc-hr2" />
+      <div class="rc-row rc-total"><span>TỔNG CỘNG</span><span>${money(order.final_amount)}</span></div>
+      <hr class="rc-hr2" />
+
+      <div class="rc-center">
+        ${STORE_INFO.thanks.map((line) => `<p class="rc-thanks">${escapeHtml(line)}</p>`).join("")}
+        <p class="rc-slogan">${escapeHtml(STORE_INFO.slogan)} ♥</p>
+      </div>
+    </div>`;
+}
+
 export default function ReceiptModal({ isOpen, onClose, order }: ReceiptModalProps) {
-  const printAreaRef = useRef<HTMLDivElement>(null);
-  const customerName = useVietnameseText(order?.customer_name || "Khách vãng lai");
-  const paymentMethod = useVietnameseText(order?.payment_method || "");
+  const html = useMemo(() => (order ? buildReceiptHtml(order) : ""), [order]);
 
   if (!isOpen || !order) return null;
 
   const handlePrint = () => {
-    // We use a custom print helper
-    const printContent = printAreaRef.current?.innerHTML;
-    const originalContent = document.body.innerHTML;
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("style", "position:absolute;width:0;height:0;left:-1000px;top:-1000px;border:0;");
+    document.body.appendChild(iframe);
+    const doc = iframe.contentWindow?.document;
+    if (!doc) return;
 
-    if (printContent) {
-      const iframe = document.createElement("iframe");
-      iframe.setAttribute("style", "position:absolute;width:0px;height:0px;left:-500px;top:-500px;");
-      document.body.appendChild(iframe);
-      
-      const doc = iframe.contentWindow?.document;
-      if (doc) {
-        doc.open();
-        doc.write(`
-          <html>
-            <head>
-              <title>Hóa Đơn #${order.id}</title>
-              <style>
-                @page {
-                  size: 80mm auto;
-                  margin: 0;
-                }
-                body {
-                  font-family: 'Courier New', Courier, monospace;
-                  font-size: 12px;
-                  color: #000;
-                  background: #fff;
-                  margin: 10px;
-                  width: 72mm;
-                }
-                .text-center { text-align: center; }
-                .text-right { text-align: right; }
-                .bold { font-weight: bold; }
-                .title { font-size: 16px; font-weight: bold; margin-bottom: 5px; }
-                .divider { border-top: 1px dashed #000; margin: 8px 0; }
-                table { width: 100%; border-collapse: collapse; }
-                th, td { text-align: left; padding: 4px 0; font-size: 11px; }
-                .summary { margin-top: 8px; font-size: 11px; }
-                .summary-row { display: flex; justify-content: space-between; padding: 2px 0; }
-                .footer { font-size: 10px; margin-top: 15px; }
-              </style>
-            </head>
-            <body>
-              ${printContent}
-              <script>
-                window.onload = function() {
-                  window.print();
-                  setTimeout(function() {
-                    window.frameElement.remove();
-                  }, 100);
-                }
-              </script>
-            </body>
-          </html>
-        `);
-        doc.close();
-      }
+    doc.open();
+    doc.write(`<!doctype html>
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <title>Hóa đơn #${escapeHtml(order.id)}</title>
+          <base href="${window.location.origin}/" />
+          <style>
+            @page { size: 80mm auto; margin: 0; }
+            html, body { margin: 0; padding: 0; background: #fff; }
+            body { padding: 3mm 4mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .rc-logo { filter: grayscale(1) contrast(1.2); }
+            ${RECEIPT_CSS}
+          </style>
+        </head>
+        <body>${html}</body>
+      </html>`);
+    doc.close();
+
+    // Chờ logo tải xong (hoặc lỗi) rồi mới in, để logo không bị trống trên giấy
+    const print = () => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => iframe.remove(), 1000);
+    };
+    const img = doc.querySelector("img");
+    if (img && !img.complete) {
+      img.addEventListener("load", print, { once: true });
+      img.addEventListener("error", print, { once: true });
+    } else {
+      print();
     }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col h-[90vh]">
-        
+      <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="flex justify-between items-center px-6 py-4 border-b border-slate-800 bg-slate-950/40 shrink-0">
           <span className="font-bold text-slate-200 flex items-center space-x-2">
             <Printer className="w-5 h-5 text-indigo-400" />
             <span>Xem trước hóa đơn</span>
           </span>
-          <button onClick={onClose} className="text-slate-500 hover:text-slate-200 transition-colors">
+          <button onClick={onClose} className="text-slate-500 hover:text-slate-200 transition-colors" aria-label="Đóng">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Receipt Scroll Body */}
-        <div className="flex-1 overflow-y-auto p-6 bg-slate-950/20 flex justify-center">
-          {/* Thermal receipt look-alike wrapper */}
-          <div 
-            ref={printAreaRef}
-            className="w-full max-w-[300px] bg-white text-black p-6 rounded shadow-lg font-mono text-xs leading-relaxed"
-          >
-            {/* Store Information */}
-            <div className="text-center">
-              <h2 className="text-sm font-bold uppercase tracking-wide">{STORE_INFO.name}</h2>
-              <p className="text-[10px] font-bold text-gray-700">{STORE_INFO.tagline}</p>
-              <p className="text-[10px] text-gray-600 mt-1">{STORE_INFO.address}</p>
-              <p className="text-[10px] text-gray-600">Hotline: {STORE_INFO.phone}</p>
-              <div className="border-t border-dashed border-gray-400 my-3"></div>
-            </div>
-
-            {/* Bill Details */}
-            <div className="space-y-1 text-[10px]">
-              <div><span className="font-bold">MÃ ĐƠN:</span> #{order.id}</div>
-              <div><span className="font-bold">NGÀY BÁN:</span> {new Date(order.date).toLocaleString("vi-VN")}</div>
-              <div><span className="font-bold">KHÁCH HÀNG:</span> {customerName}</div>
-              <div><span className="font-bold">PHƯƠNG THỨC:</span> {paymentMethod}</div>
-            </div>
-
-            {/* Items Table */}
-            <div className="border-t border-dashed border-gray-400 my-3"></div>
-            <table className="w-full text-left border-collapse text-[10px]">
-              <thead>
-                <tr className="border-b border-dashed border-gray-300 font-bold">
-                  <th className="pb-1 w-1/2">Tên món</th>
-                  <th className="pb-1 text-center w-1/6">SL</th>
-                  <th className="pb-1 text-right w-1/3">Thành tiền</th>
-                </tr>
-              </thead>
-              <tbody>
-                {order.items.map((item, idx) => (
-                  <tr key={idx} className="border-b border-gray-100">
-                    <td className="py-1.5 align-top break-words">{normalizeVietnameseText(item.product_name)}</td>
-                    <td className="py-1.5 text-center align-top">{item.quantity}</td>
-                    <td className="py-1.5 text-right align-top">{(item.price * item.quantity).toLocaleString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            {/* Summary */}
-            <div className="border-t border-dashed border-gray-400 my-3"></div>
-            <div className="space-y-1.5 text-[10px]">
-              <div className="flex justify-between">
-                <span>Cộng tiền hàng:</span>
-                <span>{order.total_amount.toLocaleString()}đ</span>
-              </div>
-              {order.discount_amount > 0 && (
-                <div className="flex justify-between text-gray-700">
-                  <span>Giảm giá/Voucher:</span>
-                  <span>-{order.discount_amount.toLocaleString()}đ</span>
-                </div>
-              )}
-              <div className="flex justify-between font-bold text-xs pt-1.5 border-t border-dashed border-gray-350">
-                <span>TỔNG CỘNG:</span>
-                <span>{order.final_amount.toLocaleString()}đ</span>
-              </div>
-            </div>
-
-            {/* Footer */}
-            <div className="border-t border-dashed border-gray-400 my-4"></div>
-            <div className="text-center space-y-2">
-              <p className="text-[10px] font-bold italic">Cảm ơn quý khách. Hẹn gặp lại!</p>
-              <div className="flex justify-center">
-                {/* Mock tiny QR for receipt verification */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img 
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=60x60&data=https://melio.vn/receipt/${order.id}`} 
-                  alt="Receipt QR" 
-                  className="w-16 h-16 opacity-85"
-                />
-              </div>
-              <p className="text-[8px] text-gray-500">Mã QR hóa đơn điện tử</p>
-            </div>
-          </div>
+        {/* Bill: cùng HTML/CSS với bản in. items-start để tờ bill cao theo nội dung. */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-6 bg-slate-950/20 flex items-start justify-center">
+          <style>{RECEIPT_CSS}</style>
+          <div
+            className="shrink-0 bg-white rounded shadow-lg px-4 py-5"
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
         </div>
 
         {/* Footer Actions */}
         <div className="p-4 bg-slate-900 border-t border-slate-800 grid grid-cols-3 gap-3 shrink-0">
-          <button 
+          <button
             onClick={onClose}
             className="py-2.5 bg-slate-800 hover:bg-slate-750 text-slate-300 font-semibold rounded-xl transition-all text-xs"
           >
@@ -214,7 +228,7 @@ export default function ReceiptModal({ isOpen, onClose, order }: ReceiptModalPro
             <Check className="w-4.5 h-4.5" />
             <span>OK</span>
           </button>
-          <button 
+          <button
             onClick={handlePrint}
             className="py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl transition-all shadow-md shadow-indigo-600/10 text-xs flex items-center justify-center space-x-1.5"
           >
@@ -222,7 +236,6 @@ export default function ReceiptModal({ isOpen, onClose, order }: ReceiptModalPro
             <span>In bill</span>
           </button>
         </div>
-
       </div>
     </div>
   );
