@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import Toaster from "@/components/Toaster";
 
 export default function Providers({ children }: { children: React.ReactNode }) {
   // Tránh chia sẻ QueryClient giữa các request khác nhau của Server Component
@@ -20,6 +21,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       {children}
+      <Toaster />
     </QueryClientProvider>
   );
 }

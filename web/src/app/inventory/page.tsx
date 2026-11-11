@@ -9,6 +9,7 @@ import {
   Package, Import, Settings, Plus, ClipboardList,
   Coins, User, AlertCircle, Save, X, Edit, Trash2
 } from "lucide-react";
+import { toast } from "@/components/Toaster";
 
 export default function Inventory() {
   const queryClient = useQueryClient();
@@ -84,10 +85,10 @@ export default function Inventory() {
       queryClient.invalidateQueries({ queryKey: ["ingredients"] });
       queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
       queryClient.invalidateQueries({ queryKey: ["suppliers"] });
-      alert("Nhập kho hàng thành công!");
+      toast.success("Nhập kho hàng thành công!");
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || "Nhập kho thất bại!");
+      toast.error(err.response?.data?.detail || "Nhập kho thất bại!");
     }
   });
 
@@ -101,7 +102,7 @@ export default function Inventory() {
     onSuccess: () => {
       setEditingProduct(null);
       queryClient.invalidateQueries({ queryKey: ["products"] });
-      alert("Cập nhật định lượng công thức thành công!");
+      toast.success("Cập nhật định lượng công thức thành công!");
     }
   });
 

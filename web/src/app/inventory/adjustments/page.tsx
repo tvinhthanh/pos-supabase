@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/utils/api";
 import { Scale, Plus, CheckCircle, XCircle, AlertCircle } from "lucide-react";
+import { toast } from "@/components/Toaster";
 
 export default function AdjustmentsPage() {
   const queryClient = useQueryClient();
@@ -54,10 +55,10 @@ export default function AdjustmentsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["adjustments"] });
       queryClient.invalidateQueries({ queryKey: ["ingredients"] });
-      alert("Đã duyệt phiếu điều chỉnh kho!");
+      toast.success("Đã duyệt phiếu điều chỉnh kho!");
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || "Duyệt thất bại");
+      toast.error(err.response?.data?.detail || "Duyệt thất bại");
     }
   });
 

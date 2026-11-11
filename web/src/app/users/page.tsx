@@ -9,6 +9,7 @@ import {
   Check, AlertCircle, X, ToggleLeft, ToggleRight,
   DollarSign, Briefcase, Clock, CreditCard, Calendar
 } from "lucide-react";
+import { toast } from "@/components/Toaster";
 
 // Phải khớp với ràng buộc trong Edge Function manage-branch-user và cấu hình
 // Auth (docs/06: minimum password length ≥ 10).
@@ -99,7 +100,7 @@ export default function UserManagement() {
       setShowAddModal(false);
       resetAddForm();
       queryClient.invalidateQueries({ queryKey: ["users"] });
-      alert("Tạo tài khoản người dùng thành công!");
+      toast.success("Tạo tài khoản người dùng thành công!");
     },
     onError: (err: any) => {
       setErrorMessage(err.response?.data?.detail || "Không thể tạo tài khoản.");
@@ -116,7 +117,7 @@ export default function UserManagement() {
       resetEditForm();
       queryClient.invalidateQueries({ queryKey: ["users"] });
       queryClient.invalidateQueries({ queryKey: ["payroll"] });
-      alert("Cập nhật thông tin người dùng thành công!");
+      toast.success("Cập nhật thông tin người dùng thành công!");
     },
     onError: (err: any) => {
       setErrorMessage(err.response?.data?.detail || "Không thể cập nhật tài khoản.");
@@ -130,10 +131,10 @@ export default function UserManagement() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["users"] });
       queryClient.invalidateQueries({ queryKey: ["payroll"] });
-      alert("Đã khóa tài khoản thành công!");
+      toast.success("Đã khóa tài khoản thành công!");
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || "Không khóa được tài khoản này.");
+      toast.error(err.response?.data?.detail || "Không khóa được tài khoản này.");
     }
   });
 
@@ -154,10 +155,10 @@ export default function UserManagement() {
       queryClient.invalidateQueries({ queryKey: ["expenses"] });
       queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
       queryClient.invalidateQueries({ queryKey: ["financialReport"] });
-      alert(data.message || "Thanh toán lương nhân viên thành công, sổ quỹ đã ghi chi!");
+      toast.success(data.message || "Thanh toán lương nhân viên thành công, sổ quỹ đã ghi chi!");
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || "Thanh toán lương thất bại.");
+      toast.error(err.response?.data?.detail || "Thanh toán lương thất bại.");
     }
   });
 

@@ -9,6 +9,7 @@ import {
   DollarSign, ClipboardList, Plus, History, Coins,
   ArrowUpRight, ArrowDownRight, Wallet, Check, AlertCircle, X
 } from "lucide-react";
+import { toast } from "@/components/Toaster";
 
 export default function Expenses() {
   const queryClient = useQueryClient();
@@ -90,10 +91,10 @@ export default function Expenses() {
       queryClient.invalidateQueries({ queryKey: ["cashbook"] });
       queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
       queryClient.invalidateQueries({ queryKey: ["financialReport"] });
-      alert("Ghi nhận chi phí thành công!");
+      toast.success("Ghi nhận chi phí thành công!");
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || "Ghi nhận thất bại!");
+      toast.error(err.response?.data?.detail || "Ghi nhận thất bại!");
     }
   });
 
@@ -120,21 +121,21 @@ export default function Expenses() {
       queryClient.invalidateQueries({ queryKey: ["cashbook"] });
       queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
       queryClient.invalidateQueries({ queryKey: ["financialReport"] });
-      alert("Ghi nhận sổ quỹ thành công!");
+      toast.success("Ghi nhận sổ quỹ thành công!");
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || "Ghi nhận thất bại!");
+      toast.error(err.response?.data?.detail || "Ghi nhận thất bại!");
     }
   });
 
   const handleAddExpenseSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (expCategory === "") {
-      alert("Chưa có nhóm chi phí nào cho chi nhánh này.");
+      toast.error("Chưa có nhóm chi phí nào cho chi nhánh này.");
       return;
     }
     if (expAmount <= 0) {
-      alert("Số tiền chi phải lớn hơn 0.");
+      toast.error("Số tiền chi phải lớn hơn 0.");
       return;
     }
     addExpenseMutation.mutate({
@@ -149,7 +150,7 @@ export default function Expenses() {
   const handleAddCashbookSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (cbAmount <= 0) {
-      alert("Số tiền phải lớn hơn 0.");
+      toast.error("Số tiền phải lớn hơn 0.");
       return;
     }
     // Payload cho API POST /cashbook

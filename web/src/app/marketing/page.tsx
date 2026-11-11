@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/utils/api";
 import { Megaphone, Plus, Percent, Users, Calendar, Target, RefreshCw } from "lucide-react";
+import { toast } from "@/components/Toaster";
 
 export default function MarketingPage() {
   const queryClient = useQueryClient();
@@ -50,10 +51,10 @@ export default function MarketingPage() {
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["customers"] });
-      alert(data?.message || "Đã cập nhật hạng khách hàng.");
+      toast.success(data?.message || "Đã cập nhật hạng khách hàng.");
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || "Không cập nhật được hạng khách hàng.");
+      toast.error(err.response?.data?.detail || "Không cập nhật được hạng khách hàng.");
     }
   });
 

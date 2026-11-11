@@ -8,6 +8,7 @@ import {
   Lock, Unlock, ShieldAlert, Store, Key
 } from "lucide-react";
 import api from "@/utils/api";
+import { toast } from "@/components/Toaster";
 
 interface StoreData {
   id: number;
@@ -126,7 +127,7 @@ export default function SuperadminStoresPage() {
       setDeleteConfirmId(null);
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || "Không thể xóa cửa hàng.");
+      toast.error(err.response?.data?.detail || "Không thể xóa cửa hàng.");
     }
   });
 

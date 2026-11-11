@@ -9,6 +9,7 @@ import {
   Users, UserCheck, Plus, Landmark, Phone, MapPin,
   Coins, X, Check, AlertCircle, Sparkles
 } from "lucide-react";
+import { toast } from "@/components/Toaster";
 
 export default function Suppliers() {
   const queryClient = useQueryClient();
@@ -58,7 +59,7 @@ export default function Suppliers() {
       setSupPhone("");
       setSupAddress("");
       queryClient.invalidateQueries({ queryKey: ["suppliers"] });
-      alert("Thêm nhà cung cấp thành công!");
+      toast.success("Thêm nhà cung cấp thành công!");
     }
   });
 
@@ -72,10 +73,10 @@ export default function Suppliers() {
       setCustName("");
       setCustPhone("");
       queryClient.invalidateQueries({ queryKey: ["customers"] });
-      alert("Đăng ký khách hàng thành công!");
+      toast.success("Đăng ký khách hàng thành công!");
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || "Đăng ký thất bại!");
+      toast.error(err.response?.data?.detail || "Đăng ký thất bại!");
     }
   });
 
@@ -94,10 +95,10 @@ export default function Suppliers() {
       queryClient.invalidateQueries({ queryKey: ["cashbook"] });
       queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
       queryClient.invalidateQueries({ queryKey: ["financialReport"] });
-      alert("Đã trả nợ thành công, sổ quỹ đã ghi nhận phiếu chi!");
+      toast.success("Đã trả nợ thành công, sổ quỹ đã ghi nhận phiếu chi!");
     },
     onError: (err: any) => {
-      alert(err.response?.data?.detail || "Giao dịch thất bại!");
+      toast.error(err.response?.data?.detail || "Giao dịch thất bại!");
     }
   });
 
