@@ -7,7 +7,7 @@ begin;
 
 set search_path = public, extensions, app;
 
-select extensions.plan(18);
+select extensions.plan(25);
 
 -- ---------------------------------------------------------------------------
 -- Dữ liệu: cửa hàng + chi nhánh + 3 tài khoản (owner / manager / staff)
@@ -49,6 +49,8 @@ from t_ctx, lateral (values (owner_id, 'owner'), (manager_id, 'manager'), (staff
 
 insert into public.products (organization_id, branch_id, name, price, category)
 select org_id, branch_id, 'Đùi gà TEST', 50000, 'Gà' from t_ctx;
+insert into public.products (organization_id, branch_id, name, price, category)
+select org_id, branch_id, 'Trà tắc TEST', 15000, 'Nước' from t_ctx;
 
 -- Đóng vai một tài khoản đã đăng nhập (đặt claims như JWT thật)
 create or replace function pg_temp.login(p_role text) returns void language plpgsql as $$
@@ -87,6 +89,41 @@ select is(
   'completed', 'Bán 1 đùi gà 50.000đ tiền mặt'
 );
 
+-- Tặng món: bắt buộc lý do, không tính tiền, vẫn ghi lại
+select throws_ok(
+  format('select public.create_sales_order(%s, %L::jsonb)', (select branch_id from t_ctx), jsonb_build_object(
+    'items', jsonb_build_array(jsonb_build_object(
+      'product_id', (select id from public.products where name = 'Trà tắc TEST'), 'quantity', 2, 'comp', true)),
+    'payments', '[]'::jsonb)),
+  '22023', null, 'Tặng món mà không ghi lý do bị từ chối'
+);
+
+create temp table t_comp as
+select public.create_sales_order((select branch_id from t_ctx), jsonb_build_object(
+  'items', jsonb_build_array(
+    jsonb_build_object('product_id', (select id from public.products where name = 'Đùi gà TEST'), 'quantity', 1),
+    jsonb_build_object('product_id', (select id from public.products where name = 'Trà tắc TEST'), 'quantity', 2,
+                       'comp', true, 'comp_reason', 'Khách quen')),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount', 50000))
+)) as r;
+
+select is(
+  (select final_amount from public.sales_orders where id = (select (r->>'order_id')::bigint from t_comp)),
+  50000::bigint, 'Đơn có 2 trà tắc tặng: khách chỉ trả tiền đùi gà'
+);
+
+select is(
+  (select array[unit_price_snapshot, comp_value]::bigint[] from public.sales_order_items
+    where order_id = (select (r->>'order_id')::bigint from t_comp) and is_comp),
+  array[0, 15000]::bigint[], 'Dòng tặng: giá bán 0đ, lưu giá trị gốc 15.000đ'
+);
+
+select is(
+  (select comp_by_id from public.sales_order_items
+    where order_id = (select (r->>'order_id')::bigint from t_comp) and is_comp),
+  (select staff_id from t_ctx), 'Lưu nhân viên đã tặng'
+);
+
 select throws_ok(
   format($$select public.refund_order(%s, '{"order_id": %s, "amount": 20000, "reason": "test"}')$$,
          (select branch_id from t_ctx), (select r->>'order_id' from t_sale)),
@@ -109,11 +146,11 @@ select is(
 );
 
 create temp table t_close as
-select public.close_shift((select branch_id from t_ctx), 130000, 'Chốt ca test') as r;
+select public.close_shift((select branch_id from t_ctx), 180000, 'Chốt ca test') as r;
 
 select is(
   (select (r->>'expected_balance')::bigint from t_close),
-  130000::bigint, 'Két lý thuyết = 100.000 đầu ca + 50.000 bán − 20.000 hoàn'
+  180000::bigint, 'Két lý thuyết = 100.000 đầu ca + 2 × 50.000 bán − 20.000 hoàn (món tặng 0đ)'
 );
 
 select is(
@@ -123,13 +160,30 @@ select is(
 
 select is(
   (public.get_financial_report((select branch_id from t_ctx), null, null)->>'revenue')::bigint,
-  30000::bigint, 'Báo cáo tài chính: doanh thu = 50.000 − 20.000 hoàn'
+  80000::bigint, 'Báo cáo tài chính: doanh thu = 100.000 − 20.000 hoàn'
+);
+
+select is(
+  (public.get_sales_breakdown((select branch_id from t_ctx), null, null)->'totals'->>'comp_value')::bigint,
+  30000::bigint, 'Báo cáo: tổng giá trị tặng 2 × 15.000đ'
+);
+
+select is(
+  (select c->>'reason' from jsonb_array_elements(
+     public.get_sales_breakdown((select branch_id from t_ctx), null, null)->'comps') c limit 1),
+  'Khách quen', 'Báo cáo liệt kê lần tặng kèm lý do'
 );
 
 reset role;
 select throws_ok(
   format('update public.cashbook set amount = 1 where branch_id = %s', (select branch_id from t_ctx)),
   null, null, 'Sổ quỹ không sửa được, kể cả với postgres'
+);
+
+select throws_ok(
+  format('update public.sales_order_items set comp_reason = %L where order_id = %s and is_comp',
+         'sửa lý do', (select r->>'order_id' from t_comp)),
+  null, null, 'Lý do tặng không sửa được sau khi ghi'
 );
 
 -- ---------------------------------------------------------------------------

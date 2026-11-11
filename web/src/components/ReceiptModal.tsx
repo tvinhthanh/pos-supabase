@@ -10,6 +10,9 @@ interface ReceiptItem {
   product_name: string;
   quantity: number;
   price: number;
+  /** Món tặng: in "Tặng", không tính tiền */
+  comp?: boolean;
+  comp_value?: number;
 }
 
 export interface ReceiptData {
@@ -109,8 +112,9 @@ export function buildReceiptHtml(order: ReceiptData, store: ReceiptStore) {
         <div class="rc-item">
           <div class="rc-item-name">${name}</div>
           <div class="rc-row rc-item-sub">
-            <span>${item.quantity} x ${money(item.price)}</span>
-            <span>${money(item.price * item.quantity)}</span>
+            ${item.comp
+              ? `<span>${item.quantity} x ${money(item.comp_value || 0)} · <b>TẶNG</b></span><span>0đ</span>`
+              : `<span>${item.quantity} x ${money(item.price)}</span><span>${money(item.price * item.quantity)}</span>`}
           </div>
         </div>`;
     })

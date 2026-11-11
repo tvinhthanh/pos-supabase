@@ -7,6 +7,9 @@ export interface OfflineOrderItem {
   unit_price: number;
   option_ids?: number[];
   note?: string;
+  /** Món tặng: gửi kèm khi đồng bộ để DB ghi lý do + người tặng */
+  comp?: boolean;
+  comp_reason?: string;
 }
 
 /**

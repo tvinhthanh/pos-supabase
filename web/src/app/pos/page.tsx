@@ -8,7 +8,7 @@ import {
   Search, ShoppingCart, Plus, Minus, Trash2, 
   Ticket, UserPlus, Receipt, CreditCard, Check, AlertCircle,
   Unlock, Printer, Undo2, Clock, BookOpen, User, Tag,
-  Wifi, WifiOff, RefreshCw, LogOut, ChefHat, Send
+  Wifi, WifiOff, RefreshCw, LogOut, ChefHat, Send, Gift, X
 } from "lucide-react";
 
 import ShiftGuard from "@/components/ShiftGuard";
@@ -43,7 +43,14 @@ interface CartItem {
   options: SelectedOption[];
   status?: string;
   orderItemId?: number;
+  /** Lý do tặng — có giá trị nghĩa là dòng này tặng khách (0đ, vẫn ghi lại) */
+  comp?: string;
 }
+
+/** Tiền khách phải trả cho 1 phần của dòng (món tặng = 0đ). */
+const linePrice = (item: CartItem) => (item.comp ? 0 : item.price);
+
+const COMP_REASONS = ["Khách quen", "Đền bù chờ lâu", "Khuyến mãi", "Chủ quán mời"];
 
 const optionIdsOf = (item: CartItem) => sortedOptionIds(item.options);
 
@@ -55,13 +62,16 @@ const toOrderLine = (item: CartItem) => ({
   product_id: item.id,
   quantity: item.quantity,
   option_ids: optionIdsOf(item),
+  ...(item.comp ? { comp: true, comp_reason: item.comp } : {}),
 });
 
 const toReceiptItem = (item: CartItem) => ({
   product_id: item.id,
   product_name: lineDisplayName(item.name, item.options),
   quantity: item.quantity,
-  price: item.price,
+  price: linePrice(item),
+  comp: Boolean(item.comp),
+  comp_value: item.comp ? item.price : 0,
 });
 
 
@@ -94,6 +104,8 @@ function POSContent() {
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
   const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<any>(null);
   const [optionProduct, setOptionProduct] = useState<OptionPickerProduct | null>(null);
+  // Dòng giỏ hàng đang chọn lý do tặng
+  const [compLine, setCompLine] = useState<{ lineId: string; name: string; reason: string } | null>(null);
 
   const { data: currentUser } = useQuery({
     queryKey: ["currentUser"],
@@ -228,7 +240,9 @@ function POSContent() {
         items: data.items.map((item: any) => ({
           product_name: item.product_name,
           quantity: item.quantity,
-          price: item.price
+          price: item.price,
+          comp: Boolean(item.comp),
+          comp_value: Number(item.comp_value || 0),
         }))
       });
       setIsReceiptModalOpen(true);
@@ -285,7 +299,7 @@ function POSContent() {
     const unitPrice = unitPriceOf(product.price, options);
     setCart(prevCart => {
       const existingUnsaved = prevCart.find(item =>
-        item.id === product.id && !item.orderItemId && sameOptions(item.options, options)
+        item.id === product.id && !item.orderItemId && !item.comp && sameOptions(item.options, options)
       );
       if (existingUnsaved) {
         return prevCart.map(item =>
@@ -329,8 +343,13 @@ function POSContent() {
     setCart(prevCart => prevCart.filter(item => item.lineId !== lineId));
   };
 
+  // Tặng / bỏ tặng một dòng (chỉ dòng chưa lưu; dòng đã lưu là hóa đơn bất biến)
+  const setLineComp = (lineId: string, reason: string | undefined) => {
+    setCart(prevCart => prevCart.map(item => (item.lineId === lineId ? { ...item, comp: reason } : item)));
+  };
+
   // Tính toán số tiền trong giỏ hàng
-  const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const subtotal = cart.reduce((sum, item) => sum + linePrice(item) * item.quantity, 0);
   const cartItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   
   const getDiscount = () => {
@@ -485,7 +504,9 @@ function POSContent() {
       items: order.items.map((item: any) => ({
         product_name: lineDisplayName(item.product_name, item.options),
         quantity: item.quantity,
-        price: item.price
+        price: item.price,
+        comp: Boolean(item.is_comp),
+        comp_value: Number(item.comp_value || 0),
       }))
     });
     setIsReceiptModalOpen(true);
@@ -505,11 +526,12 @@ function POSContent() {
           lineId: `existing-${item.id}`,
           id: item.product_id,
           name: item.product_name,
-          price: item.price,
+          price: item.is_comp ? Number(item.comp_value || 0) : item.price,
           quantity: item.quantity,
           options: item.options || [],
           status: item.status,
           orderItemId: item.id,
+          comp: item.is_comp ? item.comp_reason || "Tặng" : undefined,
         })));
       } else {
         setCart([]);
@@ -883,7 +905,17 @@ function POSContent() {
                       {optionSummary(item.options)}
                     </span>
                   )}
-                  <span className="text-xs text-emerald-400 font-bold block mt-1">{(item.price * item.quantity).toLocaleString("vi-VN")}đ</span>
+                  {item.comp ? (
+                    <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-pink-50 px-2 py-0.5 text-[10px] font-bold text-pink-700 dark:bg-pink-500/10 dark:text-pink-300">
+                        <Gift className="h-3 w-3" /> Tặng
+                      </span>
+                      <span className="text-slate-500 line-through">{(item.price * item.quantity).toLocaleString("vi-VN")}đ</span>
+                      <span className="text-[10px] text-slate-500 truncate">· {item.comp}</span>
+                    </span>
+                  ) : (
+                    <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold block mt-1">{(item.price * item.quantity).toLocaleString("vi-VN")}đ</span>
+                  )}
                   {item.status && (
                     <span className={`mt-2 inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
                       item.status === "served"
@@ -895,6 +927,21 @@ function POSContent() {
                   )}
                 </div>
                 <div className="flex items-center space-x-2 shrink-0">
+                  <button
+                    onClick={() =>
+                      item.comp
+                        ? setLineComp(item.lineId, undefined)
+                        : setCompLine({ lineId: item.lineId, name: item.name, reason: "" })
+                    }
+                    disabled={Boolean(item.orderItemId)}
+                    title={item.comp ? "Bỏ tặng" : "Tặng món này cho khách"}
+                    aria-label={item.comp ? `Bỏ tặng ${item.name}` : `Tặng ${item.name}`}
+                    className={`p-1 rounded transition-colors disabled:opacity-40 ${
+                      item.comp ? "text-pink-600 dark:text-pink-300" : "text-slate-500 hover:text-pink-600"
+                    }`}
+                  >
+                    <Gift className="w-4 h-4" />
+                  </button>
                   <button 
                     onClick={() => updateQuantity(item.lineId, -1)}
                     disabled={Boolean(item.orderItemId)}
@@ -1146,6 +1193,73 @@ function POSContent() {
         />
       )}
       
+      {compLine && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/80 backdrop-blur-sm sm:items-center sm:p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const reason = compLine.reason.trim();
+              if (!reason) return;
+              setLineComp(compLine.lineId, reason);
+              setCompLine(null);
+            }}
+            className="w-full max-w-sm space-y-4 rounded-t-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl sm:rounded-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-lg font-bold text-slate-100">
+                  <Gift className="h-5 w-5 text-pink-500" /> Tặng món
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {compLine.name} · khách không phải trả, nhưng vẫn ghi lại người tặng và lý do để kiểm tra.
+                </p>
+              </div>
+              <button type="button" onClick={() => setCompLine(null)} className="text-slate-500 hover:text-slate-200" aria-label="Đóng">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {COMP_REASONS.map((r) => (
+                <button
+                  type="button"
+                  key={r}
+                  onClick={() => setCompLine({ ...compLine, reason: r })}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                    compLine.reason === r
+                      ? "border-pink-500 bg-pink-50 text-pink-700 dark:bg-pink-500/10 dark:text-pink-300"
+                      : "border-slate-800 text-slate-300 hover:border-pink-400"
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            <div>
+              <label htmlFor="comp-reason" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                Lý do (bắt buộc)
+              </label>
+              <input
+                id="comp-reason"
+                type="text"
+                maxLength={120}
+                autoFocus
+                value={compLine.reason}
+                onChange={(e) => setCompLine({ ...compLine, reason: e.target.value })}
+                placeholder="VD: Khách quen, tặng trà tắc"
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 focus:border-pink-500 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={!compLine.reason.trim()}
+              className="w-full rounded-xl bg-pink-600 py-2.5 text-sm font-semibold text-white hover:bg-pink-500 disabled:opacity-50"
+            >
+              Tặng món này
+            </button>
+          </form>
+        </div>
+      )}
+
       <ReceiptModal 
         isOpen={isReceiptModalOpen} 
         onClose={() => {

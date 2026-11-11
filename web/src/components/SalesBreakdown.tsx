@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarDays, ChevronDown, ChevronRight, PieChart, UtensilsCrossed, Layers } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronRight, Gift, PieChart, UtensilsCrossed, Layers } from "lucide-react";
 
 import api from "@/utils/api";
 
@@ -14,8 +14,13 @@ interface DayRow {
   day: string; orders: number; revenue: number; discount: number; quantity: number;
   top_product: string | null; top_quantity: number;
 }
+interface CompRow {
+  sold_at: string; order_id: number; product_name: string; options: string;
+  quantity: number; value: number; reason: string; given_by: string;
+}
 interface Breakdown {
-  totals: { orders: number; quantity: number; revenue: number; cost: number };
+  totals: { orders: number; quantity: number; revenue: number; cost: number; comp_quantity: number; comp_value: number };
+  comps: CompRow[];
   products: ProductRow[];
   categories: CategoryRow[];
   options: OptionRow[];
@@ -23,7 +28,7 @@ interface Breakdown {
   days: DayRow[];
 }
 
-type Tab = "days" | "products" | "options" | "categories";
+type Tab = "days" | "products" | "options" | "categories" | "comps";
 
 const WEEKDAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 /** "2026-11-09" → { weekday: "T2", date: "09/11" } — không qua Date(UTC) để không lệch ngày. */
@@ -124,7 +129,17 @@ export default function SalesBreakdown({
     return map;
   }, [data]);
 
-  const totals = data?.totals || { orders: 0, quantity: 0, revenue: 0, cost: 0 };
+  const totals = data?.totals || { orders: 0, quantity: 0, revenue: 0, cost: 0, comp_quantity: 0, comp_value: 0 };
+  const comps = data?.comps || [];
+  // Gộp theo người tặng để chủ quán đối chiếu nhanh
+  const compsByStaff = useMemo(() => {
+    const map = new Map<string, { quantity: number; value: number }>();
+    for (const c of data?.comps || []) {
+      const cur = map.get(c.given_by) || { quantity: 0, value: 0 };
+      map.set(c.given_by, { quantity: cur.quantity + c.quantity, value: cur.value + c.value });
+    }
+    return Array.from(map, ([name, v]) => ({ name, ...v })).sort((a, b) => b.value - a.value);
+  }, [data]);
   const maxProductQty = Math.max(1, ...(data?.products || []).map((p) => Number(p.quantity)));
   const days = data?.days || [];
   const maxDayRevenue = Math.max(1, ...days.map((d) => Number(d.revenue)));
@@ -137,11 +152,12 @@ export default function SalesBreakdown({
     { key: "products", label: "Theo món", short: "Món", icon: UtensilsCrossed },
     { key: "options", label: "Theo sốt / size", short: "Sốt/size", icon: Layers },
     { key: "categories", label: "Danh mục", short: "Danh mục", icon: PieChart },
+    { key: "comps", label: `Tặng${totals.comp_quantity ? ` (${num(totals.comp_quantity)})` : ""}`, short: "Tặng", icon: Gift },
   ];
 
   return (
     <section className="glass-panel p-6 rounded-2xl space-y-5">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-bold text-slate-400 uppercase tracking-wider">Thống kê bán hàng</h3>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -150,14 +166,14 @@ export default function SalesBreakdown({
               : "Doanh thu từng ngày, món bán chạy, sốt và size được chọn nhiều trong kỳ đã chọn."}
           </p>
         </div>
-        <div role="tablist" className="flex w-full md:w-auto gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl self-start">
+        <div role="tablist" className="flex w-full xl:w-auto gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl self-start overflow-x-auto no-scrollbar">
           {tabs.map(({ key, label, short, icon: Icon }) => (
             <button
               key={key}
               role="tab"
               aria-selected={tab === key}
               onClick={() => setTab(key)}
-              className={`flex flex-1 md:flex-none items-center justify-center gap-1.5 whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              className={`flex flex-1 xl:flex-none items-center justify-center gap-1.5 whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                 tab === key ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-slate-200"
               }`}
             >
@@ -169,11 +185,12 @@ export default function SalesBreakdown({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {[
           ["Số đơn", num(totals.orders)],
           ["Số phần bán", num(totals.quantity)],
           ["Doanh thu món", money(totals.revenue)],
+          ["Hàng tặng", `${num(totals.comp_quantity)} phần · ${money(totals.comp_value)}`],
         ].map(([label, value]) => (
           <div key={label} className="p-3 bg-slate-900/40 border border-slate-850 rounded-xl">
             <span className="text-[10px] text-slate-500 font-semibold block uppercase">{label}</span>
@@ -256,6 +273,58 @@ export default function SalesBreakdown({
             Doanh thu ngày là số tiền khách trả (sau giảm giá). Bấm vào một ngày để xem món bán trong ngày đó.
           </p>
         </div>
+      )}
+
+      {data && totals.quantity > 0 && tab === "comps" && (
+        comps.length === 0 ? (
+          <p className="text-xs text-slate-500 py-6 text-center">Không có món nào được tặng trong khoảng ngày này.</p>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2">
+              {compsByStaff.map((p) => (
+                <span key={p.name} className="rounded-xl border border-slate-800 bg-slate-900/40 px-3 py-2 text-xs">
+                  <b className="text-slate-200">{p.name}</b>
+                  <span className="text-slate-500"> · {num(p.quantity)} phần · {money(p.value)}</span>
+                </span>
+              ))}
+            </div>
+            <div className="overflow-x-auto -mx-2">
+              <table className="w-full min-w-[560px] text-xs">
+                <thead>
+                  <tr className="text-[10px] uppercase text-slate-500 border-b border-slate-800">
+                    <th className="text-left font-semibold py-2 px-2">Lúc</th>
+                    <th className="text-left font-semibold py-2 px-2">Món</th>
+                    <th className="text-right font-semibold py-2 px-2">SL</th>
+                    <th className="text-right font-semibold py-2 px-2">Trị giá</th>
+                    <th className="text-left font-semibold py-2 px-2">Lý do</th>
+                    <th className="text-left font-semibold py-2 px-2">Người tặng</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {comps.map((c, i) => (
+                    <tr key={`${c.order_id}-${i}`} className="border-b border-slate-850">
+                      <td className="py-2.5 px-2 whitespace-nowrap text-slate-400">
+                        {new Date(c.sold_at).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}
+                        <span className="block text-[10px] text-slate-500">Đơn #{c.order_id}</span>
+                      </td>
+                      <td className="py-2.5 px-2">
+                        <span className="font-semibold text-slate-200">{c.product_name}</span>
+                        {c.options && <span className="block text-[10px] text-slate-500">{c.options}</span>}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-slate-300">{num(c.quantity)}</td>
+                      <td className="py-2.5 px-2 text-right font-semibold text-pink-700 dark:text-pink-300 whitespace-nowrap">{money(c.value)}</td>
+                      <td className="py-2.5 px-2 text-slate-300">{c.reason}</td>
+                      <td className="py-2.5 px-2 text-slate-300 whitespace-nowrap">{c.given_by}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[10px] text-slate-500 px-1">
+              Món tặng không tính vào doanh thu nhưng vẫn trừ kho và tính giá vốn. Lý do và người tặng không sửa được sau khi lưu.
+            </p>
+          </div>
+        )
       )}
 
       {data && totals.quantity > 0 && tab === "products" && (

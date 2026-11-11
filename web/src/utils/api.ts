@@ -154,6 +154,8 @@ function toOrderLinePayload(item: any) {
     product_id: item.product_id,
     quantity: item.quantity,
     option_ids: item.option_ids || [],
+    // Món tặng: DB tự để giá 0đ và ghi lý do + người tặng
+    ...(item.comp ? { comp: true, comp_reason: item.comp_reason } : {}),
   };
 }
 
@@ -707,7 +709,19 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
         quantity: n(data?.totals?.quantity),
         revenue: n(data?.totals?.revenue),
         cost: n(data?.totals?.cost),
+        comp_quantity: n(data?.totals?.comp_quantity),
+        comp_value: n(data?.totals?.comp_value),
       },
+      comps: (data?.comps || []).map((r: any) => ({
+        sold_at: String(r.sold_at),
+        order_id: n(r.order_id),
+        product_name: normalizeVietnameseText(r.product_name),
+        options: r.options ? normalizeVietnameseText(r.options) : "",
+        quantity: n(r.quantity),
+        value: n(r.value),
+        reason: normalizeVietnameseText(r.reason || ""),
+        given_by: normalizeVietnameseText(r.given_by || ""),
+      })),
       products: (data?.products || []).map((r: any) => ({
         ...r,
         product_name: normalizeVietnameseText(r.product_name),
