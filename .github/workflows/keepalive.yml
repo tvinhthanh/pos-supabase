@@ -8,7 +8,8 @@ name: Supabase keep-alive
 #
 # Cần 2 secret trong Settings → Secrets and variables → Actions:
 #   SUPABASE_URL       https://<project-ref>.supabase.co
-#   SUPABASE_ANON_KEY  anon key của project (cùng key với frontend)
+#   SUPABASE_PUBLISHABLE_KEY  publishable key (sb_publishable_...), trang
+#                             Settings → API Keys. KHÔNG dùng secret key.
 
 on:
   schedule:
@@ -27,21 +28,22 @@ jobs:
       - name: Call keepalive_ping()
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
         run: |
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-            echo "::error::Thiếu secret SUPABASE_URL hoặc SUPABASE_ANON_KEY"
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_PUBLISHABLE_KEY" ]; then
+            echo "::error::Thiếu secret SUPABASE_URL hoặc SUPABASE_PUBLISHABLE_KEY"
             exit 1
           fi
 
           # Project đang bị pause sẽ trả lỗi; thử lại vài lần cho lỗi mạng tạm thời.
           # --fail-with-body: HTTP >= 400 thì job đỏ để GitHub gửi email báo.
+          # Publishable key chỉ gửi qua header apikey (không phải JWT, không đặt
+          # vào Authorization); gateway tự chạy request với role anon.
           curl --silent --show-error --fail-with-body \
             --retry 3 --retry-delay 10 --retry-all-errors \
             --max-time 30 \
             -X POST "${SUPABASE_URL%/}/rest/v1/rpc/keepalive_ping" \
-            -H "apikey: $SUPABASE_ANON_KEY" \
-            -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            -H "apikey: $SUPABASE_PUBLISHABLE_KEY" \
             -H "Content-Type: application/json" \
             -d '{}'
           echo
