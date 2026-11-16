@@ -1,4 +1,5 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.111.0'
+import { getSecretKey } from '../_shared/keys.ts'
 
 type DomainEvent = {
   id: number
@@ -10,13 +11,13 @@ type DomainEvent = {
 }
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
-const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+const secretKey = getSecretKey()
 
-if (!supabaseUrl || !serviceRoleKey) {
-  throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY')
+if (!supabaseUrl || !secretKey) {
+  throw new Error('Missing SUPABASE_URL or a secret key (SUPABASE_SECRET_KEYS / SUPABASE_SERVICE_ROLE_KEY)')
 }
 
-const supabase = createClient(supabaseUrl, serviceRoleKey, {
+const supabase = createClient(supabaseUrl, secretKey, {
   auth: { persistSession: false },
 })
 

@@ -44,7 +44,7 @@ Use this as the release gate before putting real customer data into the system.
 - `supabase functions deploy process-domain-events` and `supabase functions deploy manage-branch-user` both succeed against the production project.
 - `manage-branch-user` is required for the owner's staff-account screen (create account, change password, lock account). Without it the screen fails with a non-2xx Edge Function error.
 - Optional secret `INTERNAL_EMAIL_DOMAIN` matches `NEXT_PUBLIC_INTERNAL_EMAIL_DOMAIN`; otherwise usernames are mapped to `<username>@pos.local`.
-- `SUPABASE_SERVICE_ROLE_KEY` is available to functions only — never to the web container.
+- The secret key (`SUPABASE_SECRET_KEYS`, or legacy `SUPABASE_SERVICE_ROLE_KEY` as fallback — see `supabase/functions/_shared/keys.ts`) is available to functions only — never to the web container.
 
 ## Feature readiness
 

@@ -9,18 +9,18 @@
 // Hạn mức: chặn khi số user đang hoạt động của tổ chức vượt plan.max_users
 // (docs/01 §11.3).
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.111.0'
+import { getSecretKey } from '../_shared/keys.ts'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
-const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
-const anonKey = Deno.env.get('SUPABASE_ANON_KEY')
+const secretKey = getSecretKey()
 const internalEmailDomain = Deno.env.get('INTERNAL_EMAIL_DOMAIN') ?? 'pos.local'
 
-if (!supabaseUrl || !serviceRoleKey || !anonKey) {
-  throw new Error('Missing SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or SUPABASE_ANON_KEY')
+if (!supabaseUrl || !secretKey) {
+  throw new Error('Missing SUPABASE_URL or a secret key (SUPABASE_SECRET_KEYS / SUPABASE_SERVICE_ROLE_KEY)')
 }
 
-const admin = createClient(supabaseUrl, serviceRoleKey, {
+const admin = createClient(supabaseUrl, secretKey, {
   auth: { persistSession: false },
 })
 
