@@ -25,7 +25,17 @@ cp .env.example .env.local
 NEXT_PUBLIC_SUPABASE_URL=...
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=...
 NEXT_PUBLIC_INTERNAL_EMAIL_DOMAIN=pos.local
+
+# Ảnh món (server-only, KHÔNG thêm tiền tố NEXT_PUBLIC_)
+CLOUDINARY_CLOUD_NAME=...
+CLOUDINARY_API_KEY=...
+CLOUDINARY_API_SECRET=...
 ```
+
+Ảnh món: trang Thực đơn gửi file tới route `POST /api/products/:id/image` (Next.js, chạy server).
+Route kiểm tra token Supabase + quyền sửa món (RLS `products_write`), ký request bằng API secret,
+đẩy thẳng file lên Cloudinary (`pos/products/<org>/<product>`, ghi đè ảnh cũ, thu nhỏ ≤1200px)
+rồi lưu `secure_url` vào `products.image_url`. `DELETE` cùng route để gỡ ảnh. Giới hạn 4MB, JPG/PNG/WEBP.
 
 Nếu login bằng `owner`, app sẽ gọi Supabase Auth bằng email `owner@pos.local`.
 Nếu nhập email đầy đủ, app dùng nguyên email đó.

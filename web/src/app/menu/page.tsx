@@ -1,13 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Check, ChevronDown, Edit, Layers, Plus, Save, Tag, Trash2, UtensilsCrossed, X } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, Edit, ImagePlus, Layers, Loader2, Plus, Save, Tag, Trash2, UtensilsCrossed, X } from "lucide-react";
 
 import api from "@/utils/api";
 import { toast } from "@/components/Toaster";
 import { changeProductPrice, listPriceRequests, resolvePriceRequest } from "@/utils/rpc";
 import { groupRuleLabel } from "@/utils/productOptions";
+import { PRODUCT_IMAGE_TYPES, removeProductImage, uploadProductImage, validateProductImage } from "@/utils/productImage";
 
 // ---------------------------------------------------------------------------
 // Kiểu dữ liệu form
@@ -59,6 +60,44 @@ const labelClass = "text-xs font-semibold text-slate-400 block mb-1.5";
 
 const errorMessage = (err: any, fallback: string) => err?.response?.data?.detail || err?.message || fallback;
 
+function ProductImageCell({ product, editable, busy, onPick, onRemove }: {
+  product: { name: string; image_url?: string | null };
+  editable: boolean;
+  busy: boolean;
+  onPick: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={onPick}
+        disabled={!editable || busy}
+        className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-800 bg-slate-950 text-slate-600 enabled:hover:border-indigo-500 enabled:hover:text-indigo-400"
+        aria-label={product.image_url ? `Đổi ảnh ${product.name}` : `Thêm ảnh ${product.name}`}
+        title={editable ? (product.image_url ? "Đổi ảnh" : "Thêm ảnh") : undefined}
+      >
+        {product.image_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={product.image_url} alt="" className="h-full w-full object-cover" loading="lazy" />
+        ) : (
+          <ImagePlus className="h-4 w-4" />
+        )}
+        {busy && (
+          <span className="absolute inset-0 flex items-center justify-center bg-slate-950/70">
+            <Loader2 className="h-4 w-4 animate-spin text-slate-200" />
+          </span>
+        )}
+      </button>
+      {editable && product.image_url && !busy && (
+        <button type="button" onClick={onRemove} className="p-1 text-slate-600 hover:text-rose-400" aria-label={`Gỡ ảnh ${product.name}`}>
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 
 export default function MenuOptionsPage() {
@@ -71,6 +110,21 @@ export default function MenuOptionsPage() {
   const [openRecipeKey, setOpenRecipeKey] = useState<string | null>(null);
   const [priceEdit, setPriceEdit] = useState<{ id: number; name: string; oldPrice: number; price: number; reason: string } | null>(null);
   const [priceError, setPriceError] = useState("");
+  const [newProductImage, setNewProductImage] = useState<File | null>(null);
+  const [newProductPreview, setNewProductPreview] = useState<string | null>(null);
+  const [imageTarget, setImageTarget] = useState<number | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+
+  // Ảnh xem trước trong form Thêm món: tạo object URL và thu hồi khi đổi/đóng
+  useEffect(() => {
+    if (!newProductImage) {
+      setNewProductPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(newProductImage);
+    setNewProductPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [newProductImage]);
 
   const { data: me } = useQuery({
     queryKey: ["currentUser"],
@@ -139,15 +193,51 @@ export default function MenuOptionsPage() {
   });
 
   const createProductMutation = useMutation({
-    mutationFn: async (payload: any) => (await api.post("/api/v1/pos/products", payload)).data,
-    onSuccess: () => {
+    mutationFn: async (payload: any) => {
+      const product = (await api.post("/api/v1/pos/products", payload)).data;
+      if (!newProductImage) return { imageError: null as string | null };
+      // Món đã tạo xong; ảnh lỗi thì báo riêng để người dùng tải lại ở bảng món
+      try {
+        await uploadProductImage(product.id, newProductImage);
+        return { imageError: null as string | null };
+      } catch (err: any) {
+        return { imageError: errorMessage(err, "Tải ảnh thất bại.") as string | null };
+      }
+    },
+    onSuccess: ({ imageError }) => {
       setShowAddProduct(false);
       setNewProduct({ name: "", price: 0, category: "" });
+      setNewProductImage(null);
       setProductError("");
       refreshMenu();
+      if (imageError) toast.error(`Đã tạo món nhưng chưa lưu được ảnh: ${imageError}`);
     },
     onError: (err: any) => setProductError(errorMessage(err, "Tạo món thất bại.")),
   });
+
+  const imageMutation = useMutation({
+    mutationFn: (p: { id: number; file: File | null }) =>
+      p.file ? uploadProductImage(p.id, p.file) : removeProductImage(p.id),
+    onSuccess: (_d, p) => {
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      toast.success(p.file ? "Đã cập nhật ảnh món." : "Đã gỡ ảnh món.");
+    },
+    onError: (err: any) => toast.error(errorMessage(err, "Cập nhật ảnh món thất bại.")),
+  });
+
+  const pickImageFor = (productId: number) => {
+    setImageTarget(productId);
+    imageInputRef.current?.click();
+  };
+
+  const handleImagePicked = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = ""; // cho phép chọn lại cùng một file
+    if (!file || imageTarget === null) return;
+    const invalid = validateProductImage(file);
+    if (invalid) return toast.error(invalid);
+    imageMutation.mutate({ id: imageTarget, file });
+  };
 
   const categories: string[] = Array.from(new Set<string>(products.map((p: any) => p.category).filter(Boolean)));
 
@@ -426,6 +516,7 @@ export default function MenuOptionsPage() {
           <table className="w-full min-w-[520px] text-left text-xs">
             <thead>
               <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-500">
+                <th className="py-3 pl-5 font-semibold">Ảnh</th>
                 <th className="px-5 py-3 font-semibold">Món</th>
                 <th className="px-5 py-3 font-semibold">Danh mục</th>
                 <th className="px-5 py-3 text-right font-semibold">Giá gốc</th>
@@ -434,9 +525,20 @@ export default function MenuOptionsPage() {
             </thead>
             <tbody className="divide-y divide-slate-800/60">
               {products.length === 0 ? (
-                <tr><td colSpan={4} className="px-5 py-8 text-center text-slate-500">Chưa có món nào. Bấm “Thêm món”.</td></tr>
+                <tr><td colSpan={5} className="px-5 py-8 text-center text-slate-500">Chưa có món nào. Bấm “Thêm món”.</td></tr>
               ) : products.map((product: any) => (
                 <tr key={product.id}>
+                  <td className="py-3 pl-5">
+                    <ProductImageCell
+                      product={product}
+                      editable={canManagePrice}
+                      busy={imageMutation.isPending && imageMutation.variables?.id === product.id}
+                      onPick={() => pickImageFor(product.id)}
+                      onRemove={() => {
+                        if (confirm(`Gỡ ảnh của "${product.name}"?`)) imageMutation.mutate({ id: product.id, file: null });
+                      }}
+                    />
+                  </td>
                   <td className="px-5 py-3 font-semibold text-slate-200">{product.name}</td>
                   <td className="px-5 py-3 text-slate-400">{product.category}</td>
                   <td className="px-5 py-3 text-right">
@@ -476,10 +578,18 @@ export default function MenuOptionsPage() {
             </tbody>
           </table>
         </div>
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept={PRODUCT_IMAGE_TYPES.join(",")}
+          onChange={handleImagePicked}
+          className="hidden"
+        />
         <p className="mt-2 text-[11px] text-slate-500">
           {isOwner
             ? "Chủ quán đổi giá là áp dụng ngay (có lưu lịch sử giá). Quản lý đổi giá sẽ chờ chủ quán duyệt."
             : "Đổi giá sẽ gửi yêu cầu để chủ quán duyệt."}{" "}
+          {canManagePrice && "Bấm vào ô ảnh để tải ảnh món (JPG/PNG/WEBP, tối đa 4MB). "}
           Định lượng nguyên liệu của món sửa ở trang Kho &amp; Định lượng.
         </p>
       </section>
@@ -854,7 +964,7 @@ export default function MenuOptionsPage() {
       {showAddProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
           <form onSubmit={handleCreateProduct} className="relative w-full max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
-            <button type="button" onClick={() => setShowAddProduct(false)} className="absolute right-4 top-4 text-slate-500 hover:text-slate-100" aria-label="Đóng">
+            <button type="button" onClick={() => { setShowAddProduct(false); setNewProductImage(null); }} className="absolute right-4 top-4 text-slate-500 hover:text-slate-100" aria-label="Đóng">
               <X className="h-5 w-5" />
             </button>
             <h3 className="text-lg font-bold text-slate-100">Thêm món</h3>
@@ -897,6 +1007,46 @@ export default function MenuOptionsPage() {
                 </datalist>
               </div>
             </div>
+            <div>
+              <span className={labelClass}>Ảnh món (không bắt buộc)</span>
+              <div className="flex items-center gap-3">
+                <label className="flex h-16 w-16 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-700 bg-slate-950 text-slate-500 hover:border-indigo-500 hover:text-indigo-400">
+                  {newProductPreview ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={newProductPreview} alt="Ảnh món xem trước" className="h-full w-full object-cover" />
+                  ) : (
+                    <ImagePlus className="h-5 w-5" />
+                  )}
+                  <input
+                    type="file"
+                    accept={PRODUCT_IMAGE_TYPES.join(",")}
+                    className="hidden"
+                    aria-label="Chọn ảnh món"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      e.target.value = "";
+                      if (!file) return;
+                      const invalid = validateProductImage(file);
+                      if (invalid) return setProductError(invalid);
+                      setProductError("");
+                      setNewProductImage(file);
+                    }}
+                  />
+                </label>
+                <div className="min-w-0 text-[11px] text-slate-500">
+                  {newProductImage ? (
+                    <>
+                      <p className="truncate text-slate-300">{newProductImage.name}</p>
+                      <button type="button" onClick={() => setNewProductImage(null)} className="font-semibold text-rose-400 hover:text-rose-300">
+                        Bỏ ảnh
+                      </button>
+                    </>
+                  ) : (
+                    "JPG, PNG hoặc WEBP, tối đa 4MB."
+                  )}
+                </div>
+              </div>
+            </div>
             <p className="text-[11px] text-slate-500">
               Giá gốc là giá món chưa có tùy chọn (VD: size Vừa, không sốt). Phần cộng thêm đặt trong nhóm tùy chọn.
             </p>
@@ -911,7 +1061,7 @@ export default function MenuOptionsPage() {
               disabled={createProductMutation.isPending}
               className="w-full rounded-xl bg-indigo-600 py-2.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
             >
-              {createProductMutation.isPending ? "Đang tạo…" : "Tạo món"}
+              {createProductMutation.isPending ? (newProductImage ? "Đang tạo & tải ảnh…" : "Đang tạo…") : "Tạo món"}
             </button>
           </form>
         </div>
