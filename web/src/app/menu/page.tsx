@@ -225,6 +225,21 @@ export default function MenuOptionsPage() {
     onError: (err: any) => toast.error(errorMessage(err, "Cập nhật ảnh món thất bại.")),
   });
 
+  // Xóa mềm: ẩn món (is_active=false) để đơn cũ và báo cáo vẫn giữ được món
+  const deleteProductMutation = useMutation({
+    mutationFn: async (id: number) => (await api.patch(`/api/v1/pos/products/${id}`, { is_active: false })).data,
+    onSuccess: () => {
+      refreshMenu();
+      toast.success("Đã xóa món khỏi thực đơn.");
+    },
+    onError: (err: any) => toast.error(errorMessage(err, "Xóa món thất bại.")),
+  });
+
+  const handleDeleteProduct = (product: { id: number; name: string }) => {
+    if (!confirm(`Xóa món "${product.name}" khỏi thực đơn?\nĐơn hàng và báo cáo cũ vẫn giữ nguyên.`)) return;
+    deleteProductMutation.mutate(product.id);
+  };
+
   const pickImageFor = (productId: number) => {
     setImageTarget(productId);
     imageInputRef.current?.click();
@@ -521,11 +536,12 @@ export default function MenuOptionsPage() {
                 <th className="px-5 py-3 font-semibold">Danh mục</th>
                 <th className="px-5 py-3 text-right font-semibold">Giá gốc</th>
                 <th className="px-5 py-3 font-semibold">Tùy chọn</th>
+                {canManagePrice && <th className="py-3 pr-5" aria-label="Thao tác" />}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
               {products.length === 0 ? (
-                <tr><td colSpan={5} className="px-5 py-8 text-center text-slate-500">Chưa có món nào. Bấm “Thêm món”.</td></tr>
+                <tr><td colSpan={canManagePrice ? 6 : 5} className="px-5 py-8 text-center text-slate-500">Chưa có món nào. Bấm “Thêm món”.</td></tr>
               ) : products.map((product: any) => (
                 <tr key={product.id}>
                   <td className="py-3 pl-5">
@@ -573,6 +589,21 @@ export default function MenuOptionsPage() {
                       ))}
                     </div>
                   </td>
+                  {canManagePrice && (
+                    <td className="py-3 pr-5 text-right">
+                      <button
+                        onClick={() => handleDeleteProduct(product)}
+                        disabled={deleteProductMutation.isPending && deleteProductMutation.variables === product.id}
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400 disabled:opacity-50"
+                        aria-label={`Xóa món ${product.name}`}
+                        title="Xóa món"
+                      >
+                        {deleteProductMutation.isPending && deleteProductMutation.variables === product.id
+                          ? <Loader2 className="h-4 w-4 animate-spin" />
+                          : <Trash2 className="h-4 w-4" />}
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
