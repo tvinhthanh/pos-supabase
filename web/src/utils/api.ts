@@ -580,6 +580,10 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     if (status) request = request.eq("status", status);
     const shiftId = query.get("shift_id");
     if (shiftId) request = request.eq("shift_id", Number(shiftId));
+    const from = query.get("from");
+    const to = query.get("to");
+    if (from) request = request.gte("date", from);
+    if (to) request = request.lt("date", to);
     const { data, error } = await request
       .order("date", { ascending: false })
       .limit(limit);
