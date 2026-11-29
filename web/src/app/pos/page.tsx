@@ -29,7 +29,7 @@ import {
 import { toast } from "@/components/Toaster";
 import { matchesSearch } from "@/utils/text";
 import { getBranchProfile, vietQrUrl } from "@/utils/rpc";
-import { PAYMENT_METHODS, orderItemCount, paymentLabel, pendingKitchenItemCount } from "@/components/pos/helpers";
+import { PAYMENT_METHODS, isInBusinessDay, orderItemCount, paymentLabel, pendingKitchenItemCount } from "@/components/pos/helpers";
 import OrderHistoryTab from "@/components/pos/OrderHistoryTab";
 import KitchenTab from "@/components/pos/KitchenTab";
 import TablesTab from "@/components/pos/TablesTab";
@@ -865,11 +865,8 @@ function POSContent() {
   const kitchenOrders = openOrders.filter((order: any) =>
     order.items?.some((item: any) => item.status !== "served")
   );
-  const todayOrderHistory = (orders || []).filter((order: any) => {
-    const orderDate = new Date(order.date);
-    const now = new Date();
-    return orderDate.toDateString() === now.toDateString();
-  });
+  // "Hôm nay" = ngày bán hàng (từ 6h sáng tới 6h sáng hôm sau), không cắt lúc 0h
+  const todayOrderHistory = (orders || []).filter((order: any) => isInBusinessDay(order.date));
   const visibleOrderHistory = isStaff ? todayOrderHistory : (orders || []);
   const todayCompletedOrderCount = todayOrderHistory.filter((order: any) => order.status === "completed").length;
   const kitchenItemCount = kitchenOrders.reduce((sum: number, order: any) => sum + pendingKitchenItemCount(order), 0);
