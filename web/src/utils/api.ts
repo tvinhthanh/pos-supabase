@@ -572,10 +572,13 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
 
   if (path === "/api/v1/pos/orders") {
     const limit = Number(query.get("limit") || 50);
-    const { data, error } = await supabase
+    const status = query.get("status");
+    let request = supabase
       .from("sales_orders")
       .select(`*, ${ORDER_ITEMS_SELECT}`)
-      .eq("branch_id", branchId)
+      .eq("branch_id", branchId);
+    if (status) request = request.eq("status", status);
+    const { data, error } = await request
       .order("date", { ascending: false })
       .limit(limit);
     if (error) toApiError(error);
@@ -865,11 +868,13 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
         points_to_redeem: payload?.points_to_redeem || 0,
         table_id: payload?.table_id || null,
         status,
+        send_to_kitchen: Boolean(payload?.send_to_kitchen),
         offline_ref: payload?.offline_ref || newLocalId("POS"),
       },
     });
     if (error) toApiError(error);
-    if (payload?.send_to_kitchen && data?.order_id) {
+    // DB mới tự báo bếp trong cùng transaction (kitchen_handled). Chỉ DB cũ mới cần bước này.
+    if (payload?.send_to_kitchen && data?.order_id && !data?.kitchen_handled) {
       const { error: kitchenError } = await supabase
         .from("sales_order_items")
         .update({ status: "sent_to_kitchen" })

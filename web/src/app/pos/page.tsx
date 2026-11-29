@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import api, { supabase } from "@/utils/api";
@@ -8,7 +8,7 @@ import {
   Search, ShoppingCart, Plus, Minus, Trash2, 
   Ticket, UserPlus, Receipt, CreditCard, Check, AlertCircle,
   Unlock, Printer, Undo2, Clock, BookOpen, User, Tag,
-  Wifi, WifiOff, RefreshCw, LogOut, ChefHat, Send, Gift, X
+  Wifi, WifiOff, RefreshCw, LogOut, ChefHat, Send, Gift, X, ShoppingBag, ArrowLeftRight, ClipboardList
 } from "lucide-react";
 
 import ShiftGuard from "@/components/ShiftGuard";
@@ -32,6 +32,7 @@ import { PAYMENT_METHODS, orderItemCount, paymentLabel, pendingKitchenItemCount 
 import OrderHistoryTab from "@/components/pos/OrderHistoryTab";
 import KitchenTab from "@/components/pos/KitchenTab";
 import TablesTab from "@/components/pos/TablesTab";
+import OpenOrdersTab from "@/components/pos/OpenOrdersTab";
 
 interface CartItem {
   lineId: string;
@@ -74,6 +75,88 @@ const toReceiptItem = (item: CartItem) => ({
   comp_value: item.comp ? item.price : 0,
 });
 
+/** Giỏ đang chọn dở của một bàn / đơn mang về — chỉ gồm món CHƯA lưu lên server. */
+interface HeldDraft {
+  lines: CartItem[];
+  customer: any;
+  voucher: any;
+  voucherCode: string;
+  phoneSearch: string;
+}
+
+type OrderTarget = { kind: "takeaway" } | { kind: "table"; table: any };
+
+/** Giỏ tạm của mọi bàn — dùng chung giữa các tab trên máy (localStorage). */
+const DRAFTS_STORAGE_KEY = "melio_pos_drafts_v2";
+/** Bàn mà TAB NÀY đang gọi món — riêng từng tab (sessionStorage), giữ khi chuyển màn / tải lại. */
+const TAB_STATE_KEY = "melio_pos_tab_v1";
+/** Báo cho tab khác trên máy: đơn trên server vừa đổi, tải lại ngay. */
+const ORDERS_CHANNEL = "melio_pos_orders";
+
+interface TabState {
+  target: OrderTarget | null;
+  paymentMethod: string;
+}
+
+const EMPTY_DRAFT: HeldDraft = { lines: [], customer: null, voucher: null, voucherCode: "", phoneSearch: "" };
+
+const targetKeyOf = (target: OrderTarget | null) =>
+  !target ? null : target.kind === "takeaway" ? "takeaway" : `table:${target.table.id}`;
+
+const isEmptyDraft = (d: HeldDraft) => d.lines.length === 0 && !d.customer && !d.voucher;
+
+const readDrafts = (): Record<string, HeldDraft> => {
+  try {
+    const raw = localStorage.getItem(DRAFTS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, HeldDraft>) : {};
+  } catch {
+    return {};
+  }
+};
+
+/**
+ * Ghi giỏ của MỘT bàn (đọc–sửa–ghi đúng key đó, không đè bàn khác).
+ * Không ghi nếu nội dung không đổi → tránh vòng lặp sự kiện storage giữa các tab.
+ * Trả về true nếu có ghi.
+ */
+const writeDraft = (key: string, draft: HeldDraft | null): boolean => {
+  try {
+    const all = readDrafts();
+    const empty = !draft || isEmptyDraft(draft);
+    if (empty && !(key in all)) return false;
+    if (!empty && JSON.stringify(all[key]) === JSON.stringify(draft)) return false;
+    if (empty) delete all[key];
+    else all[key] = draft;
+    localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(all));
+    return true;
+  } catch {
+    return false; // localStorage bị chặn: vẫn bán được, chỉ không giữ giỏ khi rời trang
+  }
+};
+
+const readTabState = (): TabState | null => {
+  try {
+    const raw = sessionStorage.getItem(TAB_STATE_KEY);
+    return raw ? (JSON.parse(raw) as TabState) : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeTabState = (state: TabState) => {
+  try {
+    sessionStorage.setItem(TAB_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // bỏ qua
+  }
+};
+
+const notifyOtherTabs = () => {
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel(ORDERS_CHANNEL);
+  channel.postMessage("changed");
+  channel.close();
+};
 
 function POSContent() {
   const queryClient = useQueryClient();
@@ -81,8 +164,14 @@ function POSContent() {
     isOnline, pendingCount, isSyncing, syncPendingOrders,
     rejectedOrders, retryOfflineOrder, discardOrder,
   } = useOfflineSync();
-  const [activeTab, setActiveTab] = useState<"menu" | "orders" | "tables" | "kitchen">("menu");
+  const [activeTab, setActiveTab] = useState<"menu" | "open" | "orders" | "kitchen">("menu");
   const [selectedTable, setSelectedTable] = useState<any>(null);
+  // Bước 1 của gọi món: chọn bàn hoặc mang về. Chưa chọn → hiện màn chọn.
+  const [isTakeaway, setIsTakeaway] = useState(false);
+  // Giỏ đang làm dở của các bàn khác (đổi bàn qua lại không mất món)
+  const [allDrafts, setAllDrafts] = useState<Record<string, HeldDraft>>({});
+  const draftsRestored = useRef(false);
+  const loadingTableId = useRef<number | null>(null);
   const [activeOrder, setActiveOrder] = useState<any>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("Tất cả");
@@ -129,7 +218,7 @@ function POSContent() {
 
     observer.observe(cartEl);
     return () => observer.disconnect();
-  }, [selectedTable]);
+  }, [selectedTable, isTakeaway]);
 
   // 1. Fetch products kèm Offline Cache Fallback
   const { data: products } = useQuery({
@@ -155,7 +244,20 @@ function POSContent() {
     queryFn: async () => {
       const res = await api.get("/api/v1/pos/orders?limit=100");
       return res.data;
-    }
+    },
+    refetchOnWindowFocus: true,
+  });
+
+  // Mọi đơn đang mở (chưa thanh toán), không giới hạn theo 100 đơn gần nhất —
+  // bàn ngồi lâu trong ngày đông khách vẫn hiện đủ. Tự làm mới để thấy thay đổi từ máy khác.
+  const { data: openOrders = [] } = useQuery({
+    queryKey: ["orders", "open"],
+    queryFn: async () => {
+      const res = await api.get("/api/v1/pos/orders?status=draft&limit=500");
+      return res.data as any[];
+    },
+    refetchInterval: 8_000,
+    refetchOnWindowFocus: true,
   });
 
   // Fetch areas & tables
@@ -217,14 +319,23 @@ function POSContent() {
       return res.data;
     },
     onSuccess: (data) => {
+      // Giỏ của bàn này đã lên server → bỏ giỏ tạm, báo các tab khác tải lại
+      if (currentKey) writeDraft(currentKey, null);
+      setAllDrafts(readDrafts());
+      notifyOtherTabs();
       setCart([]);
       setCustomer(null);
       setVoucher(null);
       setVoucherCode("");
       setPhoneSearch("");
       setSelectedTable(null);
+      setIsTakeaway(false);
       setActiveOrder(null);
-      setCheckoutSuccess(data.status === "draft" ? "Đã báo bếp và đưa đơn vào hàng đợi." : "Đơn hàng thanh toán thành công.");
+      setCheckoutSuccess(
+        data.merged_into_order
+          ? `Bàn vừa có đơn từ máy khác — đã gộp món vào đơn #${data.merged_into_order}.`
+          : data.status === "draft" ? "Đã lưu bàn / báo bếp." : "Đơn hàng thanh toán thành công."
+      );
       setCheckoutError("");
       
       // Auto open print receipt modal (only if completed)
@@ -259,6 +370,9 @@ function POSContent() {
     },
     onError: (err: any) => {
       setCheckoutError(err.response?.data?.detail || "Thanh toán thất bại!");
+      // Có thể máy khác vừa thêm món / thanh toán / hủy đơn bàn này → tải lại cho đúng
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+      if (selectedTable) resyncTableOrder();
     }
   });
 
@@ -274,6 +388,7 @@ function POSContent() {
       queryClient.invalidateQueries({ queryKey: ["financialReport"] });
       queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
       queryClient.invalidateQueries({ queryKey: ["currentShift"] });
+      notifyOtherTabs();
       toast.success("Hủy đơn hàng thành công!");
     },
     onError: (err: any) => {
@@ -288,6 +403,7 @@ function POSContent() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["orders"] });
+      notifyOtherTabs();
     },
     onError: (err: any) => {
       setCheckoutError(err.response?.data?.detail || "Cập nhật trạng thái món thất bại.");
@@ -406,12 +522,15 @@ function POSContent() {
         }))
       });
 
+      if (currentKey) writeDraft(currentKey, null);
+      setAllDrafts(readDrafts());
       setCart([]);
       setCustomer(null);
       setVoucher(null);
       setVoucherCode("");
       setPhoneSearch("");
       setSelectedTable(null);
+      setIsTakeaway(false);
       setCheckoutSuccess("Đã lưu đơn offline, chờ đồng bộ.");
 
       // Hiển thị hóa đơn cho đơn offline
@@ -512,42 +631,179 @@ function POSContent() {
     setIsReceiptModalOpen(true);
   };
 
-  const loadOpenOrderForTable = async (table: any) => {
+  // Món đã lưu của bàn lấy từ server, đặt trước các món chưa lưu đang có trong giỏ
+  const loadOpenOrderForTable = async (table: any, held?: HeldDraft) => {
+    loadingTableId.current = table.id;
     try {
       const res = await api.get(`/api/v1/pos/tables/${table.id}/open-order`);
+      if (loadingTableId.current !== table.id) return; // đã đổi sang bàn khác
       const order = res.data;
       setActiveOrder(order);
-      setCustomer(order?.customer || null);
-      setVoucher(order?.voucher || null);
-      setVoucherCode(order?.voucher?.code || "");
-      setPhoneSearch(order?.customer?.phone || "");
-      if (order?.items?.length) {
-        setCart(order.items.map((item: any) => ({
-          lineId: `existing-${item.id}`,
-          id: item.product_id,
-          name: item.product_name,
-          price: item.is_comp ? Number(item.comp_value || 0) : item.price,
-          quantity: item.quantity,
-          options: item.options || [],
-          status: item.status,
-          orderItemId: item.id,
-          comp: item.is_comp ? item.comp_reason || "Tặng" : undefined,
-        })));
-      } else {
-        setCart([]);
+      if (!held?.customer && order?.customer) {
+        setCustomer(order.customer);
+        setPhoneSearch(order.customer.phone || "");
       }
+      if (!held?.voucher && order?.voucher) {
+        setVoucher(order.voucher);
+        setVoucherCode(order.voucher.code || "");
+      }
+      const existing: CartItem[] = (order?.items || []).map((item: any) => ({
+        lineId: `existing-${item.id}`,
+        id: item.product_id,
+        name: item.product_name,
+        price: item.is_comp ? Number(item.comp_value || 0) : item.price,
+        quantity: item.quantity,
+        options: item.options || [],
+        status: item.status,
+        orderItemId: item.id,
+        comp: item.is_comp ? item.comp_reason || "Tặng" : undefined,
+      }));
+      setCart(prev => [...existing, ...prev.filter(item => !item.orderItemId)]);
     } catch (err: any) {
+      if (loadingTableId.current !== table.id) return;
       setActiveOrder(null);
-      setCart([]);
       setCheckoutError(err.response?.data?.detail || "Không tải được đơn đang mở của bàn.");
     }
   };
 
-  const handleTableSelect = (table: any) => {
-    setSelectedTable(table);
-    setActiveTab("menu");
-    loadOpenOrderForTable(table);
+  const currentTarget: OrderTarget | null = selectedTable
+    ? { kind: "table", table: selectedTable }
+    : isTakeaway ? { kind: "takeaway" } : null;
+  const currentKey = targetKeyOf(currentTarget);
+
+  // Khách / voucher lấy từ đơn trên server thì không giữ tạm — server cấp lại khi mở bàn,
+  // tránh dính thông tin của đơn đã hủy / đã thanh toán.
+  const fromOrderCustomer = Boolean(customer && activeOrder?.customer && customer.id === activeOrder.customer.id);
+  const fromOrderVoucher = Boolean(voucher && activeOrder?.voucher && voucher.code === activeOrder.voucher.code);
+  const currentDraft = (): HeldDraft => ({
+    lines: cart.filter(item => !item.orderItemId),
+    customer: fromOrderCustomer ? null : customer,
+    voucher: fromOrderVoucher ? null : voucher,
+    voucherCode: fromOrderVoucher ? "" : voucherCode,
+    phoneSearch: fromOrderCustomer ? "" : phoneSearch,
+  });
+
+  /** Bỏ món/khách của đơn cũ (đã hủy, đã thanh toán ở máy khác) rồi tải lại đơn đang mở của bàn. */
+  const resyncTableOrder = () => {
+    if (!selectedTable) return;
+    if (fromOrderCustomer) { setCustomer(null); setPhoneSearch(""); }
+    if (fromOrderVoucher) { setVoucher(null); setVoucherCode(""); }
+    setActiveOrder(null);
+    setCart(prev => prev.filter(item => !item.orderItemId));
+    loadOpenOrderForTable(selectedTable, currentDraft());
   };
+
+  // Đơn của bàn đang mở khác với server (máy/tab khác vừa gọi thêm, báo bếp, ra món,
+  // thanh toán hoặc hủy) → tải lại món đã lưu, giữ nguyên món chưa lưu của máy này.
+  const orderSignature = (order: any) =>
+    order ? `${order.id}:${(order.items || []).map((i: any) => `${i.id}.${i.status}`).join(",")}` : "none";
+  useEffect(() => {
+    if (!selectedTable || loadingTableId.current !== selectedTable.id) return;
+    const serverOrder = openOrders.find((order: any) => Number(order.table_id) === selectedTable.id);
+    if (orderSignature(serverOrder) !== orderSignature(activeOrder)) resyncTableOrder();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openOrders]);
+
+  /** Gắn đơn vào một bàn / mang về; giỏ đang làm dở được giữ lại cho bàn cũ. */
+  const selectTarget = (target: OrderTarget | null) => {
+    const nextKey = targetKeyOf(target);
+    if (nextKey && nextKey === currentKey) {
+      setActiveTab("menu");
+      return;
+    }
+    // Đọc thẳng từ storage: tab khác có thể vừa sửa giỏ của bàn này
+    if (currentKey) writeDraft(currentKey, currentDraft());
+    const nextHeld = nextKey ? readDrafts()[nextKey] : undefined;
+    setAllDrafts(readDrafts());
+
+    loadingTableId.current = null;
+    setActiveOrder(null);
+    setCheckoutError("");
+    setCart(nextHeld?.lines || []);
+    setCustomer(nextHeld?.customer || null);
+    setVoucher(nextHeld?.voucher || null);
+    setVoucherCode(nextHeld?.voucherCode || "");
+    setPhoneSearch(nextHeld?.phoneSearch || "");
+    setIsTakeaway(target?.kind === "takeaway");
+    setSelectedTable(target?.kind === "table" ? target.table : null);
+    setActiveTab("menu");
+    if (target?.kind === "table") loadOpenOrderForTable(target.table, nextHeld);
+  };
+
+  const handleTableSelect = (table: any) => selectTarget({ kind: "table", table });
+
+  // Mở lại trang (hoặc quay về từ màn khác) → khôi phục bàn tab này đang chọn và giỏ đang làm dở
+  useEffect(() => {
+    if (draftsRestored.current) return;
+    draftsRestored.current = true;
+    const drafts = readDrafts();
+    setAllDrafts(drafts);
+    const tabState = readTabState();
+    if (!tabState) return;
+    if (tabState.paymentMethod) setPaymentMethod(tabState.paymentMethod);
+    const key = targetKeyOf(tabState.target);
+    if (!tabState.target || !key) return;
+    const held = drafts[key];
+    setCart(held?.lines || []);
+    setCustomer(held?.customer || null);
+    setVoucher(held?.voucher || null);
+    setVoucherCode(held?.voucherCode || "");
+    setPhoneSearch(held?.phoneSearch || "");
+    if (tabState.target.kind === "takeaway") {
+      setIsTakeaway(true);
+    } else {
+      setSelectedTable(tabState.target.table);
+      loadOpenOrderForTable(tabState.target.table, held);
+    }
+  }, []);
+
+  // Lưu liên tục giỏ của bàn đang chọn: chuyển màn / tải lại trang không mất đơn đang gọi.
+  // Chỉ ghi đúng key của bàn này → nhiều tab cùng mở không ghi đè giỏ của nhau.
+  useEffect(() => {
+    if (!draftsRestored.current) return;
+    if (currentKey && writeDraft(currentKey, currentDraft())) setAllDrafts(readDrafts());
+    writeTabState({
+      target: selectedTable
+        ? { kind: "table", table: { id: selectedTable.id, name: selectedTable.name, area_id: selectedTable.area_id } }
+        : isTakeaway ? { kind: "takeaway" } : null,
+      paymentMethod,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart, customer, voucher, voucherCode, phoneSearch, paymentMethod, selectedTable, isTakeaway]);
+
+  // Tab khác trên máy này sửa giỏ → cập nhật danh sách; nếu là đúng bàn đang mở thì
+  // lấy giỏ mới nhất (hai tab cùng một bàn thấy cùng một giỏ, không ai ghi mất của ai).
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== DRAFTS_STORAGE_KEY) return;
+      const drafts = readDrafts();
+      setAllDrafts(drafts);
+      if (!currentKey) return;
+      // Chỉ nhận khi tab kia sửa ĐÚNG bàn này (so giá trị cũ / mới của key đó)
+      const entry = (raw: string | null) => {
+        try { return JSON.stringify((raw ? JSON.parse(raw) : {})[currentKey] ?? null); } catch { return "null"; }
+      };
+      if (entry(e.oldValue) === entry(e.newValue)) return;
+      const theirs = drafts[currentKey] ?? EMPTY_DRAFT;
+      if (JSON.stringify(theirs) === JSON.stringify(currentDraft())) return;
+      setCart(prev => [...prev.filter(item => item.orderItemId), ...theirs.lines]);
+      if (!fromOrderCustomer) { setCustomer(theirs.customer || null); setPhoneSearch(theirs.phoneSearch || ""); }
+      if (!fromOrderVoucher) { setVoucher(theirs.voucher || null); setVoucherCode(theirs.voucherCode || ""); }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  });
+
+  // Đơn trên server đổi (tab / máy khác báo bếp, thanh toán, hủy) → tab khác cùng máy tải lại ngay
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(ORDERS_CHANNEL);
+    channel.onmessage = () => {
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+      if (selectedTable) resyncTableOrder();
+    };
+    return () => channel.close();
+  });
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -562,8 +818,8 @@ function POSContent() {
     const matchesCategory = selectedCategory === "Tất cả" || p.category === selectedCategory;
     return matchesSearch && matchesCategory;
   });
-  const kitchenOrders = (orders || []).filter((order: any) =>
-    order.status === "draft" && order.items?.some((item: any) => item.status !== "served")
+  const kitchenOrders = openOrders.filter((order: any) =>
+    order.items?.some((item: any) => item.status !== "served")
   );
   const todayOrderHistory = (orders || []).filter((order: any) => {
     const orderDate = new Date(order.date);
@@ -574,88 +830,42 @@ function POSContent() {
   const todayCompletedOrderCount = todayOrderHistory.filter((order: any) => order.status === "completed").length;
   const kitchenItemCount = kitchenOrders.reduce((sum: number, order: any) => sum + pendingKitchenItemCount(order), 0);
   const openOrdersByTable = new Map<number, any>(
-    (orders || [])
-      .filter((order: any) => order.status === "draft" && order.table_id)
+    openOrders
+      .filter((order: any) => order.table_id)
       .map((order: any): [number, any] => [Number(order.table_id), order])
   );
-  const shouldShowAreaName = areas.length > 1;
-
-  if (isStaff && !selectedTable && activeTab !== "orders") {
-    return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 px-4 py-5 md:px-8 md:py-8">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-          <header className="flex items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-white">Chọn bàn</h1>
-              <p className="mt-1 text-xs font-semibold text-slate-500">Chọn bàn để bắt đầu gọi món</p>
-            </div>
-            <div className="ml-auto">
-              <OfflineRejectedOrders orders={rejectedOrders} onRetry={retryOfflineOrder} onDiscard={discardOrder} />
-            </div>
-            <button
-              onClick={handleLogout}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-slate-700 hover:text-white"
-            >
-              <LogOut className="h-4 w-4" />
-              <span>Đăng xuất</span>
-            </button>
-          </header>
-
-          {tablesLoading ? (
-            <div className="flex min-h-64 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/40">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-500"></div>
-            </div>
-          ) : tables.length === 0 ? (
-            <div className="flex min-h-64 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/40 px-4 text-center text-sm font-semibold text-slate-500">
-              Chưa có bàn nào được cấu hình
-            </div>
-          ) : (
-            <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-              {tables.map((table: any) => (
-                <button
-                  key={table.id}
-                  onClick={() => handleTableSelect(table)}
-                  className={`relative flex min-h-28 flex-col items-center justify-center rounded-2xl border p-4 text-center transition-all hover:border-indigo-500 hover:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
-                    openOrdersByTable.has(table.id) ? "border-amber-500/50 bg-amber-500/10" : "border-slate-800 bg-slate-900/70"
-                  }`}
-                >
-                  {openOrdersByTable.has(table.id) && (
-                    <span className="absolute right-2 top-2 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-slate-950">
-                      {orderItemCount(openOrdersByTable.get(table.id))} món
-                    </span>
-                  )}
-                  <span className="text-base font-bold text-slate-100">{table.name}</span>
-                  {shouldShowAreaName && (
-                    <span className="mt-1 text-xs font-semibold text-slate-500">
-                      {areas.find((area: any) => area.id === table.area_id)?.name || "Khu vực"}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </section>
-          )}
-        </div>
-        <button
-          onClick={() => {
-            setActiveTab("orders");
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          }}
-          className="fixed bottom-[calc(env(safe-area-inset-bottom)+1rem)] right-4 z-50 flex h-12 w-12 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-white shadow-2xl shadow-slate-950/40"
-          title="Xem đơn hôm nay"
-        >
-          <Clock className="h-5 w-5" />
-          {todayCompletedOrderCount > 0 && (
-            <span className="absolute -right-1 -top-1 rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
-              {todayCompletedOrderCount}
-            </span>
-          )}
-        </button>
-      </div>
-    );
-  }
+  // Giỏ tạm của các bàn khác (không tính bàn đang mở ở tab này)
+  const heldDrafts = Object.fromEntries(
+    Object.entries(allDrafts).filter(([key, draft]) => key !== currentKey && !isEmptyDraft(draft))
+  );
+  const heldTableIds = new Set<number>(
+    Object.keys(heldDrafts).filter(k => k.startsWith("table:")).map(k => Number(k.slice(6)))
+  );
+  const heldSummaries = Object.entries(heldDrafts).map(([key, draft]) => {
+    const table = key.startsWith("table:") ? tables.find((t: any) => t.id === Number(key.slice(6))) : null;
+    return {
+      key,
+      label: key === "takeaway" ? "Mang về" : table?.name || "Bàn đã xóa",
+      itemCount: draft.lines.reduce((sum, item) => sum + item.quantity, 0),
+      amount: draft.lines.reduce((sum, item) => sum + linePrice(item) * item.quantity, 0),
+    };
+  });
+  const openHeld = (key: string) => {
+    if (key === "takeaway") return selectTarget({ kind: "takeaway" });
+    const table = tables.find((t: any) => t.id === Number(key.slice(6)));
+    if (table) selectTarget({ kind: "table", table });
+    else {
+      writeDraft(key, null);
+      setAllDrafts(readDrafts());
+    }
+  };
+  const unsavedCount = cart.filter(item => !item.orderItemId).reduce((sum, item) => sum + item.quantity, 0);
+  const targetAreaName = selectedTable && areas.length > 1
+    ? areas.find((area: any) => area.id === selectedTable.area_id)?.name
+    : null;
 
   return (
-    <div className="flex flex-col lg:flex-row gap-6 w-full lg:h-[calc(100vh-8rem)]">
+    <div className={`flex flex-col lg:flex-row gap-6 w-full ${isStaff ? "min-h-screen p-4 md:p-6 lg:h-screen" : "lg:h-[calc(100vh-8rem)]"}`}>
       
       {/* Left Area: Product Menu or Orders History */}
       <div className="flex-1 flex flex-col lg:h-full overflow-hidden">
@@ -704,8 +914,18 @@ function POSContent() {
                 <Unlock className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Chốt/Khai ca</span>
               </button>
-              
-              {activeTab === "menu" && (
+
+              {isStaff && (
+                <button
+                  onClick={handleLogout}
+                  className="px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5 shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Đăng xuất</span>
+                </button>
+              )}
+
+              {activeTab === "menu" && currentTarget && (
                 <div className="relative w-full sm:w-56 xl:w-64">
                   <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-500">
                     <Search className="w-4 h-4" />
@@ -731,7 +951,23 @@ function POSContent() {
               }`}
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span>Thực đơn</span>
+              <span>Gọi món</span>
+            </button>
+            <button
+              onClick={() => setActiveTab("open")}
+              className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all ${
+                activeTab === "open"
+                  ? "bg-indigo-600 text-white shadow"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>Đang mở</span>
+              {openOrders.length + heldSummaries.length > 0 && (
+                <span className="ml-1 rounded-full bg-indigo-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {openOrders.length + heldSummaries.length}
+                </span>
+              )}
             </button>
             <button
               onClick={() => setActiveTab("orders")}
@@ -760,23 +996,50 @@ function POSContent() {
                 </span>
               )}
             </button>
-            <button
-              onClick={() => setActiveTab("tables")}
-              className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all ${
-                activeTab === "tables"
-                  ? "bg-indigo-600 text-white shadow"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              <Ticket className="w-3.5 h-3.5" />
-              <span>Tại bàn</span>
-            </button>
           </div>
         </div>
 
-        {/* Tab 1: Product Menu */}
-        {activeTab === "menu" ? (
+        {/* Tab 1: Gọi món — bước 1 chọn bàn / mang về, bước 2 chọn món */}
+        {activeTab === "menu" && !currentTarget ? (
+          <TablesTab
+            tables={tables}
+            areas={areas}
+            loading={tablesLoading}
+            selectedTableId={null}
+            openOrdersByTable={openOrdersByTable}
+            heldTableIds={heldTableIds}
+            onSelectTable={handleTableSelect}
+            onSelectTakeaway={() => selectTarget({ kind: "takeaway" })}
+          />
+        ) : activeTab === "menu" ? (
           <>
+            {/* Đơn đang gọi cho ai — đổi được bất cứ lúc nào, món chưa lưu được giữ lại */}
+            <div className={`mb-4 flex items-center gap-3 rounded-2xl border px-4 py-3 shrink-0 ${
+              isTakeaway ? "border-emerald-500/40 bg-emerald-500/10" : "border-indigo-500/40 bg-indigo-500/10"
+            }`}>
+              <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white ${isTakeaway ? "bg-emerald-600" : "bg-indigo-600"}`}>
+                {isTakeaway ? <ShoppingBag className="h-5 w-5" /> : <Ticket className="h-5 w-5" />}
+              </span>
+              <div className="min-w-0 flex-1">
+                <span className="block truncate text-base font-bold text-slate-100">
+                  {isTakeaway ? "Mang về" : selectedTable?.name}
+                  {targetAreaName && <span className="ml-1.5 text-xs font-semibold text-slate-500">· {targetAreaName}</span>}
+                </span>
+                <span className="block text-[11px] font-semibold text-slate-500">
+                  {activeOrder
+                    ? `Đang có đơn #${activeOrder.id} · thêm món rồi bấm Báo bếp`
+                    : isTakeaway ? "Chọn món rồi thanh toán" : "Bàn mới · chọn món rồi Báo bếp hoặc Thanh toán"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => selectTarget(null)}
+                className="flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-indigo-500"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                <span>Đổi bàn</span>
+              </button>
+            </div>
             {/* Category tabs */}
             <div className="flex space-x-2 mb-6 overflow-x-auto shrink-0 pb-1">
               {categories.map(cat => (
@@ -838,6 +1101,14 @@ function POSContent() {
               ))}
             </div>
           </>
+        ) : activeTab === "open" ? (
+          <OpenOrdersTab
+            orders={openOrders}
+            tables={tables}
+            held={heldSummaries}
+            onOpenTable={handleTableSelect}
+            onOpenHeld={openHeld}
+          />
         ) : activeTab === "orders" ? (
           <OrderHistoryTab
             orders={visibleOrderHistory}
@@ -845,31 +1116,24 @@ function POSContent() {
             onViewReceipt={handleViewReceipt}
             onCancelOrder={handleCancelOrder}
           />
-        ) : activeTab === "kitchen" ? (
+        ) : (
           <KitchenTab
             orders={kitchenOrders}
             tables={tables}
             serving={updateOrderItemStatusMutation.isPending}
             onServe={(itemId) => updateOrderItemStatusMutation.mutate({ itemId, status: "served" })}
           />
-        ) : (
-          <TablesTab
-            tables={tables}
-            areas={areas}
-            selectedTableId={selectedTable?.id ?? null}
-            openOrdersByTable={openOrdersByTable}
-            onSelect={handleTableSelect}
-          />
         )}
       </div>
 
-      {/* Right Area: Cart Checkout Drawer */}
+      {/* Right Area: Cart Checkout Drawer — chỉ hiện khi đã chọn bàn / mang về */}
+      {currentTarget && (
       <div id="pos-cart" className="w-full lg:w-[320px] xl:w-[360px] 2xl:w-[380px] glass-panel border border-slate-900 rounded-2xl lg:h-full flex flex-col shrink-0 overflow-hidden scroll-mt-4">
-        
+
         {/* Header info */}
         <div className="px-6 py-6 border-b border-slate-800 flex items-center space-x-2 text-slate-100 shrink-0 bg-slate-950/20">
           <ShoppingCart className="w-5 h-5 text-indigo-400" />
-          <span className="font-bold text-lg">Giỏ Hàng</span>
+          <span className="font-bold text-lg truncate">{isTakeaway ? "Mang về" : selectedTable?.name}</span>
           <span className="text-xs bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 px-2 py-0.5 rounded-lg font-bold ml-auto">
             {cartItemCount} món
           </span>
@@ -1113,23 +1377,28 @@ function POSContent() {
             );
           })()}
 
-          {/* Nút luôn nhìn thấy, kể cả khi phần trên (QR) phải cuộn */}
-          <div className="grid grid-cols-3 gap-2 sticky bottom-0 -mx-1 px-1 pt-2 bg-slate-950">
-            <button
-              disabled={cart.length === 0 || createOrderMutation.isPending}
-              onClick={() => handleCheckout(true)}
-              className="bg-slate-800 hover:bg-slate-700 disabled:bg-slate-850 disabled:text-slate-500 disabled:border disabled:border-slate-800 text-slate-100 font-bold py-3.5 rounded-xl transition-all text-xs flex justify-center items-center"
-            >
-              Lưu nháp (Bàn)
-            </button>
-            <button
-              disabled={cart.length === 0 || createOrderMutation.isPending}
-              onClick={() => handleCheckout(true, true)}
-              className="bg-amber-600 hover:bg-amber-500 disabled:bg-slate-850 disabled:text-slate-500 disabled:border disabled:border-slate-800 disabled:shadow-none text-white font-bold py-3.5 rounded-xl transition-all text-xs flex justify-center items-center gap-1.5"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>Báo bếp</span>
-            </button>
+          {/* Nút luôn nhìn thấy, kể cả khi phần trên (QR) phải cuộn.
+              Mang về: bán đứt, chỉ thanh toán. Tại bàn: lưu / báo bếp / thanh toán. */}
+          <div className={`grid ${isTakeaway ? "grid-cols-1" : "grid-cols-3"} gap-2 sticky bottom-0 -mx-1 px-1 pt-2 bg-slate-950`}>
+            {!isTakeaway && (
+              <>
+                <button
+                  disabled={unsavedCount === 0 || createOrderMutation.isPending}
+                  onClick={() => handleCheckout(true)}
+                  className="bg-slate-800 hover:bg-slate-700 disabled:bg-slate-850 disabled:text-slate-500 disabled:border disabled:border-slate-800 text-slate-100 font-bold py-3.5 rounded-xl transition-all text-xs flex justify-center items-center"
+                >
+                  Lưu bàn
+                </button>
+                <button
+                  disabled={unsavedCount === 0 || createOrderMutation.isPending}
+                  onClick={() => handleCheckout(true, true)}
+                  className="bg-amber-600 hover:bg-amber-500 disabled:bg-slate-850 disabled:text-slate-500 disabled:border disabled:border-slate-800 disabled:shadow-none text-white font-bold py-3.5 rounded-xl transition-all text-xs flex justify-center items-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Báo bếp</span>
+                </button>
+              </>
+            )}
             <button
               disabled={cart.length === 0 || createOrderMutation.isPending}
               onClick={() => handleCheckout(false)}
@@ -1144,8 +1413,9 @@ function POSContent() {
           </div>
         </div>
       </div>
+      )}
 
-      {cartItemCount > 0 && showFloatingCart && (
+      {currentTarget && cartItemCount > 0 && showFloatingCart && (
         <button
           onClick={() => document.getElementById("pos-cart")?.scrollIntoView({ behavior: "smooth", block: "start" })}
           className="fixed bottom-[calc(env(safe-area-inset-bottom)+1rem)] left-1/2 z-50 flex w-[min(21rem,calc(100vw-2rem))] -translate-x-1/2 items-center justify-between rounded-full border border-indigo-300/30 bg-indigo-600 px-4 py-2.5 text-white shadow-2xl shadow-indigo-950/50 lg:hidden"
