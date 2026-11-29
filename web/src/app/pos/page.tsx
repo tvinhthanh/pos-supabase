@@ -214,7 +214,8 @@ function POSContent() {
   const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<any>(null);
   const [optionProduct, setOptionProduct] = useState<OptionPickerProduct | null>(null);
   // Dòng giỏ hàng đang chọn lý do tặng
-  const [compLine, setCompLine] = useState<{ lineId: string; name: string; reason: string } | null>(null);
+  // qty: số phần tặng (≤ max = số phần của dòng) — tặng 1 trong 3 phần thì tách dòng
+  const [compLine, setCompLine] = useState<{ lineId: string; name: string; reason: string; qty: number; max: number } | null>(null);
 
   const { data: currentUser } = useQuery({
     queryKey: ["currentUser"],
@@ -467,6 +468,24 @@ function POSContent() {
   // Tặng / bỏ tặng một dòng (chỉ dòng chưa lưu; dòng đã lưu là hóa đơn bất biến)
   const setLineComp = (lineId: string, reason: string | undefined) => {
     setCart(prevCart => prevCart.map(item => (item.lineId === lineId ? { ...item, comp: reason } : item)));
+  };
+
+  /** Tặng qty phần của một dòng: tặng hết → đánh dấu cả dòng; tặng một phần → tách thành dòng tặng riêng. */
+  const compLineQuantity = (lineId: string, qty: number, reason: string) => {
+    setCart(prevCart => {
+      const line = prevCart.find(item => item.lineId === lineId);
+      if (!line || line.orderItemId) return prevCart;
+      if (qty >= line.quantity) {
+        return prevCart.map(item => (item.lineId === lineId ? { ...item, comp: reason } : item));
+      }
+      const index = prevCart.indexOf(line);
+      const next = [...prevCart];
+      next.splice(index, 1,
+        { ...line, quantity: line.quantity - qty },
+        { ...line, lineId: `comp-${line.id}-${Date.now()}`, quantity: qty, comp: reason },
+      );
+      return next;
+    });
   };
 
   // Tính toán số tiền trong giỏ hàng
@@ -1215,7 +1234,7 @@ function POSContent() {
                     onClick={() =>
                       item.comp
                         ? setLineComp(item.lineId, undefined)
-                        : setCompLine({ lineId: item.lineId, name: item.name, reason: "" })
+                        : setCompLine({ lineId: item.lineId, name: item.name, reason: "", qty: item.quantity, max: item.quantity })
                     }
                     disabled={Boolean(item.orderItemId)}
                     title={item.comp ? "Bỏ tặng" : "Tặng món này cho khách"}
@@ -1463,7 +1482,7 @@ function POSContent() {
               e.preventDefault();
               const reason = compLine.reason.trim();
               if (!reason) return;
-              setLineComp(compLine.lineId, reason);
+              compLineQuantity(compLine.lineId, compLine.qty, reason);
               setCompLine(null);
             }}
             className="w-full max-w-sm space-y-4 rounded-t-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl sm:rounded-2xl"
@@ -1481,8 +1500,36 @@ function POSContent() {
                 <X className="h-5 w-5" />
               </button>
             </div>
+            {compLine.max > 1 && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
+                <span className="text-xs font-semibold text-slate-300">Tặng mấy phần?</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCompLine({ ...compLine, qty: Math.max(1, compLine.qty - 1) })}
+                    aria-label="Bớt 1 phần tặng"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-slate-200"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="w-12 text-center text-sm font-bold text-slate-100">{compLine.qty}/{compLine.max}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCompLine({ ...compLine, qty: Math.min(compLine.max, compLine.qty + 1) })}
+                    aria-label="Thêm 1 phần tặng"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-slate-200"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
-              {COMP_REASONS.map((r) => (
+              {[
+                // Khách hạng cao: gợi ý lý do theo hạng để báo cáo biết quà tri ân khách ruột
+                ...(customer?.tier && customer.tier !== "Đồng" ? [`Tri ân khách hạng ${customer.tier}`] : []),
+                ...COMP_REASONS,
+              ].map((r) => (
                 <button
                   type="button"
                   key={r}
@@ -1517,7 +1564,7 @@ function POSContent() {
               disabled={!compLine.reason.trim()}
               className="w-full rounded-xl bg-pink-600 py-2.5 text-sm font-semibold text-white hover:bg-pink-500 disabled:opacity-50"
             >
-              Tặng món này
+              {compLine.max > 1 ? `Tặng ${compLine.qty} phần` : "Tặng món này"}
             </button>
           </form>
         </div>

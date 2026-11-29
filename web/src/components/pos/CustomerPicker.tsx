@@ -11,6 +11,24 @@ export interface PosCustomer {
   name: string;
   phone: string | null;
   points: number;
+  /** Hạng thành viên: Đồng / Bạc / Vàng — tự lên hạng theo tổng chi tiêu */
+  tier?: string | null;
+  total_spent?: number;
+}
+
+const TIER_STYLES: Record<string, string> = {
+  "Vàng": "border-amber-400/60 bg-amber-400/15 text-amber-700 dark:text-amber-300",
+  "Bạc": "border-slate-400/60 bg-slate-400/15 text-slate-600 dark:text-slate-200",
+  "Đồng": "border-orange-700/40 bg-orange-700/10 text-orange-700 dark:text-orange-300",
+};
+
+export function TierBadge({ tier }: { tier?: string | null }) {
+  if (!tier) return null;
+  return (
+    <span className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 text-[9px] font-bold ${TIER_STYLES[tier] || TIER_STYLES["Đồng"]}`}>
+      {tier}
+    </span>
+  );
 }
 
 interface Props {
@@ -82,10 +100,19 @@ export default function CustomerPicker({ customer, query, onQueryChange, onChang
     return (
       <div className="flex items-center justify-between p-2.5 bg-indigo-500/5 border border-indigo-500/25 rounded-xl">
         <div className="min-w-0">
-          <span className="text-xs font-semibold text-indigo-400 block truncate">{customer.name}</span>
+          <span className="flex items-center gap-1.5 text-xs font-semibold text-indigo-400">
+            <span className="truncate">{customer.name}</span>
+            <TierBadge tier={customer.tier} />
+          </span>
           <span className="text-[10px] text-slate-500 block font-semibold">
             {customer.phone || "Chưa có SĐT"} · {customer.points} điểm
+            {customer.total_spent ? ` · đã mua ${Number(customer.total_spent).toLocaleString("vi-VN")}đ` : ""}
           </span>
+          {(customer.tier === "Vàng" || customer.tier === "Bạc") && (
+            <span className="mt-0.5 block text-[10px] font-semibold text-pink-600 dark:text-pink-300">
+              Khách ruột — có thể bấm biểu tượng quà trên món để tặng
+            </span>
+          )}
         </div>
         <button
           type="button"
@@ -169,7 +196,10 @@ export default function CustomerPicker({ customer, query, onQueryChange, onChang
               className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-slate-800"
             >
               <span className="min-w-0">
-                <span className="block truncate font-semibold text-slate-200">{c.name}</span>
+                <span className="flex items-center gap-1.5 font-semibold text-slate-200">
+                  <span className="truncate">{c.name}</span>
+                  <TierBadge tier={c.tier} />
+                </span>
                 <span className="block text-[10px] text-slate-500">{c.phone || "Chưa có SĐT"}</span>
               </span>
               <span className="shrink-0 text-[10px] font-semibold text-slate-500">{c.points} điểm</span>

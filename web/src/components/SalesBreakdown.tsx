@@ -17,9 +17,15 @@ interface DayRow {
 interface CompRow {
   sold_at: string; order_id: number; product_name: string; options: string;
   quantity: number; value: number; reason: string; given_by: string;
+  /** Giá vốn của phần tặng — chi phí thật của quà (có từ migration 20261129000300) */
+  cost?: number;
+  customer_name?: string | null; customer_tier?: string | null;
 }
 interface Breakdown {
-  totals: { orders: number; quantity: number; revenue: number; cost: number; comp_quantity: number; comp_value: number };
+  totals: {
+    orders: number; quantity: number; revenue: number; cost: number; comp_quantity: number; comp_value: number;
+    comp_cost?: number; comp_orders?: number; comp_customers?: number;
+  };
   comps: CompRow[];
   products: ProductRow[];
   categories: CategoryRow[];
@@ -129,7 +135,7 @@ export default function SalesBreakdown({
     return map;
   }, [data]);
 
-  const totals = data?.totals || { orders: 0, quantity: 0, revenue: 0, cost: 0, comp_quantity: 0, comp_value: 0 };
+  const totals: Breakdown["totals"] = data?.totals || { orders: 0, quantity: 0, revenue: 0, cost: 0, comp_quantity: 0, comp_value: 0 };
   const comps = data?.comps || [];
   // Gộp theo người tặng để chủ quán đối chiếu nhanh
   const compsByStaff = useMemo(() => {
@@ -140,6 +146,26 @@ export default function SalesBreakdown({
     }
     return Array.from(map, ([name, v]) => ({ name, ...v })).sort((a, b) => b.value - a.value);
   }, [data]);
+  // Tặng món gì, bao nhiêu phần, tốn bao nhiêu
+  const compsByProduct = useMemo(() => {
+    const map = new Map<string, { quantity: number; value: number; cost: number }>();
+    for (const c of data?.comps || []) {
+      const cur = map.get(c.product_name) || { quantity: 0, value: 0, cost: 0 };
+      map.set(c.product_name, { quantity: cur.quantity + c.quantity, value: cur.value + c.value, cost: cur.cost + Number(c.cost || 0) });
+    }
+    return Array.from(map, ([name, v]) => ({ name, ...v })).sort((a, b) => b.quantity - a.quantity);
+  }, [data]);
+  // Khách được tặng nhiều nhất (chỉ đơn có gắn khách)
+  const compsByCustomer = useMemo(() => {
+    const map = new Map<string, { tier: string | null; quantity: number; value: number }>();
+    for (const c of data?.comps || []) {
+      if (!c.customer_name) continue;
+      const cur = map.get(c.customer_name) || { tier: c.customer_tier || null, quantity: 0, value: 0 };
+      map.set(c.customer_name, { tier: cur.tier, quantity: cur.quantity + c.quantity, value: cur.value + c.value });
+    }
+    return Array.from(map, ([name, v]) => ({ name, ...v })).sort((a, b) => b.value - a.value);
+  }, [data]);
+  const hasCompCost = totals.comp_cost !== undefined;
   const maxProductQty = Math.max(1, ...(data?.products || []).map((p) => Number(p.quantity)));
   const days = data?.days || [];
   const maxDayRevenue = Math.max(1, ...days.map((d) => Number(d.revenue)));
@@ -190,7 +216,9 @@ export default function SalesBreakdown({
           ["Số đơn", num(totals.orders)],
           ["Số phần bán", num(totals.quantity)],
           ["Doanh thu món", money(totals.revenue)],
-          ["Hàng tặng", `${num(totals.comp_quantity)} phần · ${money(totals.comp_value)}`],
+          ["Hàng tặng", hasCompCost
+            ? `${num(totals.comp_quantity)} phần · chi phí ${money(totals.comp_cost || 0)}`
+            : `${num(totals.comp_quantity)} phần · ${money(totals.comp_value)}`],
         ].map(([label, value]) => (
           <div key={label} className="p-3 bg-slate-900/40 border border-slate-850 rounded-xl">
             <span className="text-[10px] text-slate-500 font-semibold block uppercase">{label}</span>
@@ -280,6 +308,48 @@ export default function SalesBreakdown({
           <p className="text-xs text-slate-500 py-6 text-center">Không có món nào được tặng trong khoảng ngày này.</p>
         ) : (
           <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {[
+                ["Số phần tặng", num(totals.comp_quantity)],
+                ["Trị giá theo giá bán", money(totals.comp_value)],
+                ["Chi phí quà (giá vốn)", hasCompCost ? money(totals.comp_cost || 0) : "—"],
+                ["Đơn / khách được tặng", `${num(totals.comp_orders ?? 0)} đơn · ${num(totals.comp_customers ?? 0)} khách`],
+              ].map(([label, value]) => (
+                <div key={label} className="p-3 bg-pink-500/5 border border-pink-500/20 rounded-xl">
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">{label}</span>
+                  <span className="text-sm font-bold text-slate-100 block mt-1">{value}</span>
+                </div>
+              ))}
+            </div>
+
+            <div>
+              <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">Tặng món gì</h4>
+              <div className="flex flex-wrap gap-2">
+                {compsByProduct.map((p) => (
+                  <span key={p.name} className="rounded-xl border border-slate-800 bg-slate-900/40 px-3 py-2 text-xs">
+                    <b className="text-slate-200">{p.name}</b>
+                    <span className="text-slate-500"> · {num(p.quantity)} phần{hasCompCost ? ` · chi phí ${money(p.cost)}` : ` · ${money(p.value)}`}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {compsByCustomer.length > 0 && (
+              <div>
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">Khách được tặng</h4>
+                <div className="flex flex-wrap gap-2">
+                  {compsByCustomer.map((p) => (
+                    <span key={p.name} className="rounded-xl border border-slate-800 bg-slate-900/40 px-3 py-2 text-xs">
+                      <b className="text-slate-200">{p.name}</b>
+                      {p.tier && <span className="ml-1 text-[10px] font-bold text-amber-600 dark:text-amber-300">{p.tier}</span>}
+                      <span className="text-slate-500"> · {num(p.quantity)} phần · {money(p.value)}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Người tặng</h4>
             <div className="flex flex-wrap gap-2">
               {compsByStaff.map((p) => (
                 <span key={p.name} className="rounded-xl border border-slate-800 bg-slate-900/40 px-3 py-2 text-xs">
@@ -289,13 +359,15 @@ export default function SalesBreakdown({
               ))}
             </div>
             <div className="overflow-x-auto -mx-2">
-              <table className="w-full min-w-[560px] text-xs">
+              <table className="w-full min-w-[720px] text-xs">
                 <thead>
                   <tr className="text-[10px] uppercase text-slate-500 border-b border-slate-800">
                     <th className="text-left font-semibold py-2 px-2">Lúc</th>
                     <th className="text-left font-semibold py-2 px-2">Món</th>
                     <th className="text-right font-semibold py-2 px-2">SL</th>
                     <th className="text-right font-semibold py-2 px-2">Trị giá</th>
+                    {hasCompCost && <th className="text-right font-semibold py-2 px-2">Chi phí</th>}
+                    <th className="text-left font-semibold py-2 px-2">Khách</th>
                     <th className="text-left font-semibold py-2 px-2">Lý do</th>
                     <th className="text-left font-semibold py-2 px-2">Người tặng</th>
                   </tr>
@@ -313,6 +385,13 @@ export default function SalesBreakdown({
                       </td>
                       <td className="py-2.5 px-2 text-right text-slate-300">{num(c.quantity)}</td>
                       <td className="py-2.5 px-2 text-right font-semibold text-pink-700 dark:text-pink-300 whitespace-nowrap">{money(c.value)}</td>
+                      {hasCompCost && (
+                        <td className="py-2.5 px-2 text-right text-slate-300 whitespace-nowrap">{money(c.cost || 0)}</td>
+                      )}
+                      <td className="py-2.5 px-2 text-slate-300 whitespace-nowrap">
+                        {c.customer_name || <span className="text-slate-500">Khách lẻ</span>}
+                        {c.customer_tier && <span className="block text-[10px] font-bold text-amber-600 dark:text-amber-300">{c.customer_tier}</span>}
+                      </td>
                       <td className="py-2.5 px-2 text-slate-300">{c.reason}</td>
                       <td className="py-2.5 px-2 text-slate-300 whitespace-nowrap">{c.given_by}</td>
                     </tr>
@@ -321,7 +400,7 @@ export default function SalesBreakdown({
               </table>
             </div>
             <p className="text-[10px] text-slate-500 px-1">
-              Món tặng không tính vào doanh thu nhưng vẫn trừ kho và tính giá vốn. Lý do và người tặng không sửa được sau khi lưu.
+              Món tặng không tính vào doanh thu nhưng vẫn trừ kho. Chi phí quà = giá vốn nguyên liệu của phần tặng; trị giá = giá bán nếu khách phải trả. Chọn "Tháng này" ở trên để xem chi phí tặng quà trong tháng. Lý do và người tặng không sửa được sau khi lưu.
             </p>
           </div>
         )

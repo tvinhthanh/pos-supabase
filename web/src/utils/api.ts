@@ -597,7 +597,7 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     const tableId = Number(openTableOrderMatch[1]);
     const { data, error } = await supabase
       .from("sales_orders")
-      .select(`*, customers(id,name,phone,points), vouchers(code,value,discount_type,min_order_value), ${ORDER_ITEMS_SELECT}`)
+      .select(`*, customers(id,name,phone,points,tier,total_spent), vouchers(code,value,discount_type,min_order_value), ${ORDER_ITEMS_SELECT}`)
       .eq("branch_id", branchId)
       .eq("table_id", tableId)
       .eq("status", "draft")
@@ -645,7 +645,7 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     if (!q) return asResponse([]);
     const { data, error } = await getSupabase()
       .from("customers")
-      .select("id,name,phone,points,tier")
+      .select("id,name,phone,points,tier,total_spent")
       .eq("branch_id", branchId)
       .or(`name.ilike.%${q}%,phone.ilike.%${q}%`)
       .order("total_spent", { ascending: false })
