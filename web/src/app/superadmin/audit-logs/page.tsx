@@ -7,6 +7,7 @@ import {
   Clock, User, Store, GitBranch, RefreshCw
 } from "lucide-react";
 import api from "@/utils/api";
+import { matchesSearch } from "@/utils/text";
 
 interface AuditLogItem {
   id: number;
@@ -62,13 +63,7 @@ export default function SuperadminAuditLogsPage() {
 
   const items = (data?.items ?? []).filter((log) => {
     if (!search) return true;
-    const q = search.toLowerCase();
-    return (
-      log.action.toLowerCase().includes(q) ||
-      log.actor.toLowerCase().includes(q) ||
-      (log.description ?? "").toLowerCase().includes(q) ||
-      (log.org_name ?? "").toLowerCase().includes(q)
-    );
+    return matchesSearch(search, log.action, log.actor, log.description, log.org_name);
   });
 
   const totalPages = Math.ceil((data?.total ?? 0) / PAGE_SIZE);

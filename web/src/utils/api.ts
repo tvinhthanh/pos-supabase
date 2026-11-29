@@ -640,18 +640,16 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
 
   // Tìm khách theo SĐT hoặc tên (gõ một phần cũng được) — trả danh sách
   if (path === "/api/v1/pos/customers/find") {
-    // Bỏ ký tự đặc biệt của cú pháp filter PostgREST
-    const q = (query.get("q") || "").replace(/[,()%*\\]/g, " ").trim();
+    // Tìm không dấu, từng từ, SĐT theo chữ số — xử lý trong DB (search_customers)
+    const q = (query.get("q") || "").trim();
     if (!q) return asResponse([]);
-    const { data, error } = await getSupabase()
-      .from("customers")
-      .select("id,name,phone,points,tier,total_spent")
-      .eq("branch_id", branchId)
-      .or(`name.ilike.%${q}%,phone.ilike.%${q}%`)
-      .order("total_spent", { ascending: false })
-      .limit(8);
+    const { data, error } = await getSupabase().rpc("search_customers", {
+      p_branch_id: branchId,
+      p_query: q,
+      p_limit: 8,
+    });
     if (error) toApiError(error);
-    return asResponse((data || []).map((c: any) => ({ ...c, name: normalizeVietnameseText(c.name) })));
+    return asResponse(((data as any[]) || []).map((c: any) => ({ ...c, name: normalizeVietnameseText(c.name) })));
   }
 
   if (path === "/api/v1/pos/customers/search") {

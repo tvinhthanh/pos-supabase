@@ -27,6 +27,7 @@ import {
   type SelectedOption,
 } from "@/utils/productOptions";
 import { toast } from "@/components/Toaster";
+import { matchesSearch } from "@/utils/text";
 import { getBranchProfile, vietQrUrl } from "@/utils/rpc";
 import { PAYMENT_METHODS, orderItemCount, paymentLabel, pendingKitchenItemCount } from "@/components/pos/helpers";
 import OrderHistoryTab from "@/components/pos/OrderHistoryTab";
@@ -851,9 +852,15 @@ function POSContent() {
   // Lọc sản phẩm
   const categories: string[] = ["Tất cả", ...Array.from(new Set<string>(products?.map((p: any) => p.category as string) || []))];
   const filteredProducts = products?.filter((p: any) => {
-    const matchesSearch = p.name.toLowerCase().includes(searchTerm.toLowerCase());
+    // Không dấu cũng ra: "ga vien" → "Gà viên"; khớp cả danh mục và tên size/sốt
+    const matchesSearchTerm = matchesSearch(
+      searchTerm,
+      p.name,
+      p.category,
+      ...(p.option_groups || []).flatMap((g: any) => (g.option_items || []).map((i: any) => i.name)),
+    );
     const matchesCategory = selectedCategory === "Tất cả" || p.category === selectedCategory;
-    return matchesSearch && matchesCategory;
+    return matchesSearchTerm && matchesCategory;
   });
   const kitchenOrders = openOrders.filter((order: any) =>
     order.items?.some((item: any) => item.status !== "served")
