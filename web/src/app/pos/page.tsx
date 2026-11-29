@@ -27,12 +27,14 @@ import {
   type SelectedOption,
 } from "@/utils/productOptions";
 import { toast } from "@/components/Toaster";
+import { matchesSearch } from "@/utils/text";
 import { getBranchProfile, vietQrUrl } from "@/utils/rpc";
 import { PAYMENT_METHODS, orderItemCount, paymentLabel, pendingKitchenItemCount } from "@/components/pos/helpers";
 import OrderHistoryTab from "@/components/pos/OrderHistoryTab";
 import KitchenTab from "@/components/pos/KitchenTab";
 import TablesTab from "@/components/pos/TablesTab";
 import OpenOrdersTab from "@/components/pos/OpenOrdersTab";
+import CustomerPicker, { type PosCustomer } from "@/components/pos/CustomerPicker";
 
 interface CartItem {
   lineId: string;
@@ -84,7 +86,8 @@ interface HeldDraft {
   phoneSearch: string;
 }
 
-type OrderTarget = { kind: "takeaway" } | { kind: "table"; table: any };
+/** Đơn không gắn bàn (đơn nháp cũ "Lưu nháp" không chọn bàn) mở thẳng theo mã đơn. */
+type OrderTarget = { kind: "takeaway" } | { kind: "table"; table: any } | { kind: "order"; orderId: number };
 
 /** Giỏ tạm của mọi bàn — dùng chung giữa các tab trên máy (localStorage). */
 const DRAFTS_STORAGE_KEY = "melio_pos_drafts_v2";
@@ -101,7 +104,24 @@ interface TabState {
 const EMPTY_DRAFT: HeldDraft = { lines: [], customer: null, voucher: null, voucherCode: "", phoneSearch: "" };
 
 const targetKeyOf = (target: OrderTarget | null) =>
-  !target ? null : target.kind === "takeaway" ? "takeaway" : `table:${target.table.id}`;
+  !target ? null
+    : target.kind === "takeaway" ? "takeaway"
+    : target.kind === "order" ? `order:${target.orderId}`
+    : `table:${target.table.id}`;
+
+/** Món đã lưu trên server → dòng giỏ (khóa, không sửa được). */
+const toExistingLines = (order: any): CartItem[] =>
+  (order?.items || []).map((item: any) => ({
+    lineId: `existing-${item.id}`,
+    id: item.product_id,
+    name: item.product_name,
+    price: item.is_comp ? Number(item.comp_value || 0) : item.price,
+    quantity: item.quantity,
+    options: item.options || [],
+    status: item.status,
+    orderItemId: item.id,
+    comp: item.is_comp ? item.comp_reason || "Tặng" : undefined,
+  }));
 
 const isEmptyDraft = (d: HeldDraft) => d.lines.length === 0 && !d.customer && !d.voucher;
 
@@ -168,6 +188,7 @@ function POSContent() {
   const [selectedTable, setSelectedTable] = useState<any>(null);
   // Bước 1 của gọi món: chọn bàn hoặc mang về. Chưa chọn → hiện màn chọn.
   const [isTakeaway, setIsTakeaway] = useState(false);
+  const [openOrderId, setOpenOrderId] = useState<number | null>(null);
   // Giỏ đang làm dở của các bàn khác (đổi bàn qua lại không mất món)
   const [allDrafts, setAllDrafts] = useState<Record<string, HeldDraft>>({});
   const draftsRestored = useRef(false);
@@ -177,7 +198,7 @@ function POSContent() {
   const [selectedCategory, setSelectedCategory] = useState("Tất cả");
   const [cart, setCart] = useState<CartItem[]>([]);
   const [phoneSearch, setPhoneSearch] = useState("");
-  const [customer, setCustomer] = useState<{ id: number; name: string; phone: string; points: number } | null>(null);
+  const [customer, setCustomer] = useState<PosCustomer | null>(null);
   const [voucherCode, setVoucherCode] = useState("");
   const [voucher, setVoucher] = useState<{ code: string; value: number; discount_type: string; min_order_value: number } | null>(null);
   const [paymentMethod, setPaymentMethod] = useState("cash");
@@ -194,7 +215,8 @@ function POSContent() {
   const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<any>(null);
   const [optionProduct, setOptionProduct] = useState<OptionPickerProduct | null>(null);
   // Dòng giỏ hàng đang chọn lý do tặng
-  const [compLine, setCompLine] = useState<{ lineId: string; name: string; reason: string } | null>(null);
+  // qty: số phần tặng (≤ max = số phần của dòng) — tặng 1 trong 3 phần thì tách dòng
+  const [compLine, setCompLine] = useState<{ lineId: string; name: string; reason: string; qty: number; max: number } | null>(null);
 
   const { data: currentUser } = useQuery({
     queryKey: ["currentUser"],
@@ -250,7 +272,7 @@ function POSContent() {
 
   // Mọi đơn đang mở (chưa thanh toán), không giới hạn theo 100 đơn gần nhất —
   // bàn ngồi lâu trong ngày đông khách vẫn hiện đủ. Tự làm mới để thấy thay đổi từ máy khác.
-  const { data: openOrders = [] } = useQuery({
+  const { data: openOrders = [], isSuccess: openOrdersLoaded } = useQuery({
     queryKey: ["orders", "open"],
     queryFn: async () => {
       const res = await api.get("/api/v1/pos/orders?status=draft&limit=500");
@@ -274,22 +296,6 @@ function POSContent() {
     queryFn: async () => {
       const res = await api.get("/api/v1/tables/tables");
       return res.data;
-    }
-  });
-
-  // 3. Mutation tìm kiếm khách hàng bằng SDT
-  const searchCustomerMutation = useMutation({
-    mutationFn: async (phone: string) => {
-      const res = await api.get(`/api/v1/pos/customers/search?phone=${phone}`);
-      return res.data;
-    },
-    onSuccess: (data) => {
-      setCustomer(data);
-      setCheckoutError("");
-    },
-    onError: () => {
-      setCustomer(null);
-      setCheckoutError("Không tìm thấy khách hàng. Vui lòng đăng ký mới!");
     }
   });
 
@@ -330,6 +336,7 @@ function POSContent() {
       setPhoneSearch("");
       setSelectedTable(null);
       setIsTakeaway(false);
+      setOpenOrderId(null);
       setActiveOrder(null);
       setCheckoutSuccess(
         data.merged_into_order
@@ -464,6 +471,24 @@ function POSContent() {
     setCart(prevCart => prevCart.map(item => (item.lineId === lineId ? { ...item, comp: reason } : item)));
   };
 
+  /** Tặng qty phần của một dòng: tặng hết → đánh dấu cả dòng; tặng một phần → tách thành dòng tặng riêng. */
+  const compLineQuantity = (lineId: string, qty: number, reason: string) => {
+    setCart(prevCart => {
+      const line = prevCart.find(item => item.lineId === lineId);
+      if (!line || line.orderItemId) return prevCart;
+      if (qty >= line.quantity) {
+        return prevCart.map(item => (item.lineId === lineId ? { ...item, comp: reason } : item));
+      }
+      const index = prevCart.indexOf(line);
+      const next = [...prevCart];
+      next.splice(index, 1,
+        { ...line, quantity: line.quantity - qty },
+        { ...line, lineId: `comp-${line.id}-${Date.now()}`, quantity: qty, comp: reason },
+      );
+      return next;
+    });
+  };
+
   // Tính toán số tiền trong giỏ hàng
   const subtotal = cart.reduce((sum, item) => sum + linePrice(item) * item.quantity, 0);
   const cartItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -485,7 +510,7 @@ function POSContent() {
   const handleCheckout = (isDraft: boolean = false, sendToKitchen: boolean = false) => {
     if (cart.length === 0) return;
     setCheckoutError("");
-    if (sendToKitchen && !selectedTable) {
+    if (sendToKitchen && !selectedTable && !activeOrder) {
       setCheckoutError("Vui lòng chọn bàn trước khi báo bếp.");
       return;
     }
@@ -508,7 +533,7 @@ function POSContent() {
       }
       const offlineOrder = saveOfflineOrder({
         customer_id: customer?.id ?? null,
-        customer_phone: customer?.phone,
+        customer_phone: customer?.phone ?? undefined,
         customer_name: customer?.name,
         voucher_code: voucher?.code ?? null,
         table_id: selectedTable?.id || undefined,
@@ -531,6 +556,7 @@ function POSContent() {
       setPhoneSearch("");
       setSelectedTable(null);
       setIsTakeaway(false);
+      setOpenOrderId(null);
       setCheckoutSuccess("Đã lưu đơn offline, chờ đồng bộ.");
 
       // Hiển thị hóa đơn cho đơn offline
@@ -593,12 +619,6 @@ function POSContent() {
     createOrderMutation.mutate(payload);
   };
 
-  const handlePhoneSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!phoneSearch.trim()) return;
-    searchCustomerMutation.mutate(phoneSearch);
-  };
-
   const handleVoucherSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!voucherCode.trim()) return;
@@ -647,17 +667,7 @@ function POSContent() {
         setVoucher(order.voucher);
         setVoucherCode(order.voucher.code || "");
       }
-      const existing: CartItem[] = (order?.items || []).map((item: any) => ({
-        lineId: `existing-${item.id}`,
-        id: item.product_id,
-        name: item.product_name,
-        price: item.is_comp ? Number(item.comp_value || 0) : item.price,
-        quantity: item.quantity,
-        options: item.options || [],
-        status: item.status,
-        orderItemId: item.id,
-        comp: item.is_comp ? item.comp_reason || "Tặng" : undefined,
-      }));
+      const existing = toExistingLines(order);
       setCart(prev => [...existing, ...prev.filter(item => !item.orderItemId)]);
     } catch (err: any) {
       if (loadingTableId.current !== table.id) return;
@@ -668,7 +678,9 @@ function POSContent() {
 
   const currentTarget: OrderTarget | null = selectedTable
     ? { kind: "table", table: selectedTable }
+    : openOrderId ? { kind: "order", orderId: openOrderId }
     : isTakeaway ? { kind: "takeaway" } : null;
+  const targetLabel = selectedTable ? selectedTable.name : openOrderId ? `Đơn #${openOrderId}` : isTakeaway ? "Mang về" : "";
   const currentKey = targetKeyOf(currentTarget);
 
   // Khách / voucher lấy từ đơn trên server thì không giữ tạm — server cấp lại khi mở bàn,
@@ -698,11 +710,34 @@ function POSContent() {
   const orderSignature = (order: any) =>
     order ? `${order.id}:${(order.items || []).map((i: any) => `${i.id}.${i.status}`).join(",")}` : "none";
   useEffect(() => {
+    // Đơn không gắn bàn: lấy thẳng từ danh sách đơn đang mở
+    if (openOrderId) {
+      if (!openOrdersLoaded) return;
+      const serverOrder = openOrders.find((order: any) => order.id === openOrderId);
+      if (!serverOrder) {
+        // Đã thanh toán / hủy ở nơi khác: món chưa lưu (nếu có) chuyển sang đơn mang về
+        writeDraft(`order:${openOrderId}`, null);
+        const unsaved = cart.filter(item => !item.orderItemId);
+        if (fromOrderCustomer) { setCustomer(null); setPhoneSearch(""); }
+        if (fromOrderVoucher) { setVoucher(null); setVoucherCode(""); }
+        setActiveOrder(null);
+        setCart(unsaved);
+        setOpenOrderId(null);
+        setIsTakeaway(unsaved.length > 0);
+        toast.error(`Đơn #${openOrderId} đã được thanh toán hoặc hủy.`);
+        return;
+      }
+      if (orderSignature(serverOrder) === orderSignature(activeOrder)) return;
+      setActiveOrder(serverOrder);
+      if (!customer && serverOrder.customer) { setCustomer(serverOrder.customer); setPhoneSearch(serverOrder.customer.phone || ""); }
+      setCart(prev => [...toExistingLines(serverOrder), ...prev.filter(item => !item.orderItemId)]);
+      return;
+    }
     if (!selectedTable || loadingTableId.current !== selectedTable.id) return;
     const serverOrder = openOrders.find((order: any) => Number(order.table_id) === selectedTable.id);
     if (orderSignature(serverOrder) !== orderSignature(activeOrder)) resyncTableOrder();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openOrders]);
+  }, [openOrders, openOrdersLoaded, openOrderId]);
 
   /** Gắn đơn vào một bàn / mang về; giỏ đang làm dở được giữ lại cho bàn cũ. */
   const selectTarget = (target: OrderTarget | null) => {
@@ -726,6 +761,7 @@ function POSContent() {
     setPhoneSearch(nextHeld?.phoneSearch || "");
     setIsTakeaway(target?.kind === "takeaway");
     setSelectedTable(target?.kind === "table" ? target.table : null);
+    setOpenOrderId(target?.kind === "order" ? target.orderId : null);
     setActiveTab("menu");
     if (target?.kind === "table") loadOpenOrderForTable(target.table, nextHeld);
   };
@@ -751,6 +787,8 @@ function POSContent() {
     setPhoneSearch(held?.phoneSearch || "");
     if (tabState.target.kind === "takeaway") {
       setIsTakeaway(true);
+    } else if (tabState.target.kind === "order") {
+      setOpenOrderId(tabState.target.orderId);
     } else {
       setSelectedTable(tabState.target.table);
       loadOpenOrderForTable(tabState.target.table, held);
@@ -765,11 +803,11 @@ function POSContent() {
     writeTabState({
       target: selectedTable
         ? { kind: "table", table: { id: selectedTable.id, name: selectedTable.name, area_id: selectedTable.area_id } }
-        : isTakeaway ? { kind: "takeaway" } : null,
+        : currentTarget,
       paymentMethod,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart, customer, voucher, voucherCode, phoneSearch, paymentMethod, selectedTable, isTakeaway]);
+  }, [cart, customer, voucher, voucherCode, phoneSearch, paymentMethod, selectedTable, isTakeaway, openOrderId]);
 
   // Tab khác trên máy này sửa giỏ → cập nhật danh sách; nếu là đúng bàn đang mở thì
   // lấy giỏ mới nhất (hai tab cùng một bàn thấy cùng một giỏ, không ai ghi mất của ai).
@@ -814,9 +852,15 @@ function POSContent() {
   // Lọc sản phẩm
   const categories: string[] = ["Tất cả", ...Array.from(new Set<string>(products?.map((p: any) => p.category as string) || []))];
   const filteredProducts = products?.filter((p: any) => {
-    const matchesSearch = p.name.toLowerCase().includes(searchTerm.toLowerCase());
+    // Không dấu cũng ra: "ga vien" → "Gà viên"; khớp cả danh mục và tên size/sốt
+    const matchesSearchTerm = matchesSearch(
+      searchTerm,
+      p.name,
+      p.category,
+      ...(p.option_groups || []).flatMap((g: any) => (g.option_items || []).map((i: any) => i.name)),
+    );
     const matchesCategory = selectedCategory === "Tất cả" || p.category === selectedCategory;
-    return matchesSearch && matchesCategory;
+    return matchesSearchTerm && matchesCategory;
   });
   const kitchenOrders = openOrders.filter((order: any) =>
     order.items?.some((item: any) => item.status !== "served")
@@ -845,13 +889,14 @@ function POSContent() {
     const table = key.startsWith("table:") ? tables.find((t: any) => t.id === Number(key.slice(6))) : null;
     return {
       key,
-      label: key === "takeaway" ? "Mang về" : table?.name || "Bàn đã xóa",
+      label: key === "takeaway" ? "Mang về" : key.startsWith("order:") ? `Đơn #${key.slice(6)}` : table?.name || "Bàn đã xóa",
       itemCount: draft.lines.reduce((sum, item) => sum + item.quantity, 0),
       amount: draft.lines.reduce((sum, item) => sum + linePrice(item) * item.quantity, 0),
     };
   });
   const openHeld = (key: string) => {
     if (key === "takeaway") return selectTarget({ kind: "takeaway" });
+    if (key.startsWith("order:")) return selectTarget({ kind: "order", orderId: Number(key.slice(6)) });
     const table = tables.find((t: any) => t.id === Number(key.slice(6)));
     if (table) selectTarget({ kind: "table", table });
     else {
@@ -1022,7 +1067,7 @@ function POSContent() {
               </span>
               <div className="min-w-0 flex-1">
                 <span className="block truncate text-base font-bold text-slate-100">
-                  {isTakeaway ? "Mang về" : selectedTable?.name}
+                  {targetLabel}
                   {targetAreaName && <span className="ml-1.5 text-xs font-semibold text-slate-500">· {targetAreaName}</span>}
                 </span>
                 <span className="block text-[11px] font-semibold text-slate-500">
@@ -1107,6 +1152,7 @@ function POSContent() {
             tables={tables}
             held={heldSummaries}
             onOpenTable={handleTableSelect}
+            onOpenOrder={(order) => selectTarget({ kind: "order", orderId: order.id })}
             onOpenHeld={openHeld}
           />
         ) : activeTab === "orders" ? (
@@ -1133,7 +1179,7 @@ function POSContent() {
         {/* Header info */}
         <div className="px-6 py-6 border-b border-slate-800 flex items-center space-x-2 text-slate-100 shrink-0 bg-slate-950/20">
           <ShoppingCart className="w-5 h-5 text-indigo-400" />
-          <span className="font-bold text-lg truncate">{isTakeaway ? "Mang về" : selectedTable?.name}</span>
+          <span className="font-bold text-lg truncate">{targetLabel}</span>
           <span className="text-xs bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 px-2 py-0.5 rounded-lg font-bold ml-auto">
             {cartItemCount} món
           </span>
@@ -1195,7 +1241,7 @@ function POSContent() {
                     onClick={() =>
                       item.comp
                         ? setLineComp(item.lineId, undefined)
-                        : setCompLine({ lineId: item.lineId, name: item.name, reason: "" })
+                        : setCompLine({ lineId: item.lineId, name: item.name, reason: "", qty: item.quantity, max: item.quantity })
                     }
                     disabled={Boolean(item.orderItemId)}
                     title={item.comp ? "Bỏ tặng" : "Tặng món này cho khách"}
@@ -1237,40 +1283,13 @@ function POSContent() {
         {/* Cart Utilities: Customer & Voucher inputs */}
         {cart.length > 0 && (
           <div className="px-6 py-4 border-t border-slate-800/60 bg-slate-900/10 space-y-3 shrink-0">
-            {/* Customer search */}
-            <form onSubmit={handlePhoneSearchSubmit} className="flex items-center space-x-2">
-              <div className="relative flex-1">
-                <User className="absolute left-3 top-2.5 w-3.5 h-3.5 text-slate-500" />
-                <input 
-                  type="text" 
-                  value={phoneSearch}
-                  onChange={(e) => setPhoneSearch(e.target.value)}
-                  placeholder="SĐT Khách thân thiết" 
-                  className="w-full pl-8 pr-3 py-2 bg-slate-950 border border-slate-850 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <button 
-                type="submit"
-                className="bg-slate-850 hover:bg-slate-800 text-slate-300 hover:text-white px-3.5 py-2 rounded-xl text-xs border border-slate-850 transition-all font-semibold shrink-0"
-              >
-                Tìm
-              </button>
-            </form>
-
-            {customer && (
-              <div className="flex items-center justify-between p-2.5 bg-indigo-500/5 border border-indigo-500/25 rounded-xl">
-                <div>
-                  <span className="text-xs font-semibold text-indigo-400 block">{customer.name}</span>
-                  <span className="text-[10px] text-slate-550 block font-semibold">Tích lũy: {customer.points} điểm</span>
-                </div>
-                <button 
-                  onClick={() => setCustomer(null)}
-                  className="text-[10px] text-slate-450 hover:text-rose-400 font-semibold"
-                >
-                  Gỡ bỏ
-                </button>
-              </div>
-            )}
+            {/* Khách hàng: lọc theo SĐT / tên, không có thì tạo mới */}
+            <CustomerPicker
+              customer={customer}
+              query={phoneSearch}
+              onQueryChange={setPhoneSearch}
+              onChange={(c) => { setCustomer(c); setCheckoutError(""); }}
+            />
 
             {/* Voucher input */}
             <form onSubmit={handleVoucherSearchSubmit} className="flex items-center space-x-2">
@@ -1470,7 +1489,7 @@ function POSContent() {
               e.preventDefault();
               const reason = compLine.reason.trim();
               if (!reason) return;
-              setLineComp(compLine.lineId, reason);
+              compLineQuantity(compLine.lineId, compLine.qty, reason);
               setCompLine(null);
             }}
             className="w-full max-w-sm space-y-4 rounded-t-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl sm:rounded-2xl"
@@ -1488,8 +1507,36 @@ function POSContent() {
                 <X className="h-5 w-5" />
               </button>
             </div>
+            {compLine.max > 1 && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
+                <span className="text-xs font-semibold text-slate-300">Tặng mấy phần?</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCompLine({ ...compLine, qty: Math.max(1, compLine.qty - 1) })}
+                    aria-label="Bớt 1 phần tặng"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-slate-200"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="w-12 text-center text-sm font-bold text-slate-100">{compLine.qty}/{compLine.max}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCompLine({ ...compLine, qty: Math.min(compLine.max, compLine.qty + 1) })}
+                    aria-label="Thêm 1 phần tặng"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-slate-200"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
-              {COMP_REASONS.map((r) => (
+              {[
+                // Khách hạng cao: gợi ý lý do theo hạng để báo cáo biết quà tri ân khách ruột
+                ...(customer?.tier && customer.tier !== "Đồng" ? [`Tri ân khách hạng ${customer.tier}`] : []),
+                ...COMP_REASONS,
+              ].map((r) => (
                 <button
                   type="button"
                   key={r}
@@ -1524,7 +1571,7 @@ function POSContent() {
               disabled={!compLine.reason.trim()}
               className="w-full rounded-xl bg-pink-600 py-2.5 text-sm font-semibold text-white hover:bg-pink-500 disabled:opacity-50"
             >
-              Tặng món này
+              {compLine.max > 1 ? `Tặng ${compLine.qty} phần` : "Tặng món này"}
             </button>
           </form>
         </div>

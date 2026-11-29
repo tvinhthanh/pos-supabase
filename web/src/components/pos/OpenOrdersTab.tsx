@@ -20,6 +20,8 @@ interface Props {
   /** Giỏ đang chọn dở trên máy này, chưa lưu lên server */
   held: HeldSummary[];
   onOpenTable: (table: any) => void;
+  /** Đơn không gắn bàn: mở thẳng theo mã đơn */
+  onOpenOrder: (order: any) => void;
   onOpenHeld: (key: string) => void;
 }
 
@@ -48,7 +50,7 @@ const TONES: Record<string, string> = {
 };
 
 /** Tab "Đang mở": mọi đơn chưa xong (chưa thanh toán) + giỏ đang làm dở trên máy này. */
-export default function OpenOrdersTab({ orders, tables, held, onOpenTable, onOpenHeld }: Props) {
+export default function OpenOrdersTab({ orders, tables, held, onOpenTable, onOpenOrder, onOpenHeld }: Props) {
   const sorted = [...orders].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   const total = sorted.reduce((sum, o) => sum + Number(o.final_amount ?? o.total_amount ?? 0), 0);
 
@@ -82,10 +84,9 @@ export default function OpenOrdersTab({ orders, tables, held, onOpenTable, onOpe
                 <button
                   type="button"
                   key={order.id}
-                  disabled={!table}
-                  onClick={() => table && onOpenTable(table)}
-                  title={table ? `Mở ${table.name} để thêm món / thanh toán` : "Đơn không gắn bàn"}
-                  className="group flex flex-col rounded-2xl border border-slate-800 bg-slate-950/70 p-4 text-left transition-all enabled:hover:border-indigo-500 disabled:cursor-default"
+                  onClick={() => (table ? onOpenTable(table) : onOpenOrder(order))}
+                  title={`Mở ${table ? table.name : `đơn #${order.id}`} để thêm món / thanh toán`}
+                  className="group flex flex-col rounded-2xl border border-slate-800 bg-slate-950/70 p-4 text-left transition-all hover:border-indigo-500"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -114,7 +115,7 @@ export default function OpenOrdersTab({ orders, tables, held, onOpenTable, onOpe
                     <span className="text-xs font-semibold text-slate-500">{orderItemCount(order)} món</span>
                     <span className="flex items-center gap-1 text-sm font-bold text-emerald-600 dark:text-emerald-400">
                       {amount.toLocaleString("vi-VN")}đ
-                      {table && <ChevronRight className="h-4 w-4 text-slate-500 group-hover:text-indigo-400" />}
+                      <ChevronRight className="h-4 w-4 text-slate-500 group-hover:text-indigo-400" />
                     </span>
                   </div>
                 </button>

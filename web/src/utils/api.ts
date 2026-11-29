@@ -578,6 +578,8 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
       .select(`*, ${ORDER_ITEMS_SELECT}`)
       .eq("branch_id", branchId);
     if (status) request = request.eq("status", status);
+    const shiftId = query.get("shift_id");
+    if (shiftId) request = request.eq("shift_id", Number(shiftId));
     const { data, error } = await request
       .order("date", { ascending: false })
       .limit(limit);
@@ -595,7 +597,7 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     const tableId = Number(openTableOrderMatch[1]);
     const { data, error } = await supabase
       .from("sales_orders")
-      .select(`*, customers(id,name,phone,points), vouchers(code,value,discount_type,min_order_value), ${ORDER_ITEMS_SELECT}`)
+      .select(`*, customers(id,name,phone,points,tier,total_spent), vouchers(code,value,discount_type,min_order_value), ${ORDER_ITEMS_SELECT}`)
       .eq("branch_id", branchId)
       .eq("table_id", tableId)
       .eq("status", "draft")
@@ -634,6 +636,20 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     const { data, error } = await getSupabase().from("customers").select("*").eq("branch_id", branchId).order("created_at", { ascending: false });
     if (error) toApiError(error);
     return asResponse(data || []);
+  }
+
+  // Tìm khách theo SĐT hoặc tên (gõ một phần cũng được) — trả danh sách
+  if (path === "/api/v1/pos/customers/find") {
+    // Tìm không dấu, từng từ, SĐT theo chữ số — xử lý trong DB (search_customers)
+    const q = (query.get("q") || "").trim();
+    if (!q) return asResponse([]);
+    const { data, error } = await getSupabase().rpc("search_customers", {
+      p_branch_id: branchId,
+      p_query: q,
+      p_limit: 8,
+    });
+    if (error) toApiError(error);
+    return asResponse(((data as any[]) || []).map((c: any) => ({ ...c, name: normalizeVietnameseText(c.name) })));
   }
 
   if (path === "/api/v1/pos/customers/search") {
@@ -1073,8 +1089,9 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
     const { data, error } = await getSupabase().from("customers").insert({
       organization_id: organizationId,
       branch_id: branchId,
-      name: payload?.name,
-      phone: payload?.phone,
+      name: String(payload?.name || "").trim(),
+      // SĐT không bắt buộc: để trống → NULL (không đụng unique index)
+      phone: String(payload?.phone || "").replace(/\s+/g, "") || null,
     }).select().single();
     if (error) toApiError(error);
     return asResponse(data);
