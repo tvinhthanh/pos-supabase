@@ -3,7 +3,8 @@
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/utils/api";
-import { AlertCircle, Calendar, DollarSign, FileText, Lock, Unlock, X } from "lucide-react";
+import { AlertCircle, Calendar, ChevronDown, DollarSign, FileText, Lock, Unlock, X } from "lucide-react";
+import { orderItemCount, paymentLabel } from "@/components/pos/helpers";
 
 interface ShiftModalProps {
   isOpen: boolean;
@@ -26,6 +27,18 @@ export default function ShiftModal({ isOpen, onClose }: ShiftModalProps) {
     },
     enabled: isOpen
   });
+
+  // Đơn đã thanh toán thành công trong ca này (không tính đơn đang mở / đã hủy)
+  const [showOrders, setShowOrders] = useState(false);
+  const { data: shiftOrders = [], isLoading: shiftOrdersLoading } = useQuery({
+    queryKey: ["orders", "shift", currentShift?.id],
+    queryFn: async () => {
+      const res = await api.get(`/api/v1/pos/orders?shift_id=${currentShift.id}&status=completed&limit=1000`);
+      return res.data as any[];
+    },
+    enabled: isOpen && showOrders && Boolean(currentShift?.id),
+  });
+  const shiftOrdersTotal = shiftOrders.reduce((sum: number, order: any) => sum + Number(order.final_amount || 0), 0);
 
   // 2. Open shift mutation
   const openShiftMutation = useMutation({
@@ -82,7 +95,7 @@ export default function ShiftModal({ isOpen, onClose }: ShiftModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-150">
+      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl animate-in fade-in zoom-in-95 duration-150">
         
         {/* Header */}
         <div className="flex justify-between items-center px-6 py-4 border-b border-slate-800 bg-slate-950/40">
@@ -146,12 +159,56 @@ export default function ShiftModal({ isOpen, onClose }: ShiftModalProps) {
                         {currentShift.total_sales.toLocaleString("vi-VN")}đ
                       </span>
                     </div>
-                    <div className="flex justify-between text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setShowOrders(v => !v)}
+                      aria-expanded={showOrders}
+                      className="w-full flex justify-between items-center text-xs group"
+                    >
                       <span className="text-slate-500">Số đơn đã bán:</span>
-                      <span className="text-indigo-400 font-bold">
+                      <span className="flex items-center gap-1 text-indigo-400 font-bold group-hover:text-indigo-300">
                         {currentShift.total_orders} đơn
+                        <span className="text-[10px] font-semibold underline underline-offset-2">
+                          {showOrders ? "Ẩn" : "Xem chi tiết"}
+                        </span>
+                        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showOrders ? "rotate-180" : ""}`} />
                       </span>
-                    </div>
+                    </button>
+
+                    {showOrders && (
+                      <div className="border-t border-slate-800 pt-3">
+                        {shiftOrdersLoading ? (
+                          <div className="py-4 text-center text-xs text-slate-500">Đang tải đơn...</div>
+                        ) : shiftOrders.length === 0 ? (
+                          <div className="py-4 text-center text-xs text-slate-500">Ca này chưa có đơn thanh toán nào</div>
+                        ) : (
+                          <>
+                            <ul className="max-h-64 overflow-y-auto divide-y divide-slate-800/80 -mx-1 px-1">
+                              {shiftOrders.map((order: any) => (
+                                <li key={order.id} className="flex items-center justify-between gap-3 py-2 text-xs">
+                                  <div className="min-w-0">
+                                    <span className="block font-semibold text-slate-200">
+                                      #{order.id} · {new Date(order.date).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}
+                                    </span>
+                                    <span className="block truncate text-[11px] text-slate-500">
+                                      {orderItemCount(order)} món · {paymentLabel(order.payment_method || "")}
+                                      {order.customer_name && order.customer_name !== "Khách vãng lai" ? ` · ${order.customer_name}` : ""}
+                                    </span>
+                                  </div>
+                                  <span className="shrink-0 font-bold text-emerald-600 dark:text-emerald-400">
+                                    {Number(order.final_amount || 0).toLocaleString("vi-VN")}đ
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                            <div className="mt-2 flex justify-between border-t border-slate-800 pt-2 text-xs font-bold text-slate-200">
+                              <span>{shiftOrders.length} đơn thành công</span>
+                              <span>{shiftOrdersTotal.toLocaleString("vi-VN")}đ</span>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-2">
