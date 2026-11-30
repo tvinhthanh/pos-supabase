@@ -745,6 +745,60 @@ function POSContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openOrders, openOrdersLoaded, openOrderId]);
 
+  /**
+   * Rời bàn mà còn món chưa lưu → tự "Lưu bàn" (không báo bếp) để máy khác thấy.
+   * Lấy giỏ từ storage (giỏ tạm của từng bàn); bỏ qua bàn đang mở (exceptKey) và
+   * mang về (bán đứt). Lỗi / mất mạng: giữ nguyên trên máy này, lần sau thử lại.
+   */
+  const autoSaving = useRef<Set<string>>(new Set());
+  const autoSaveHeldTables = (exceptKey: string | null) => {
+    if (!isOnline) return;
+    const drafts = readDrafts();
+    Object.entries(drafts).forEach(([key, draft]) => {
+      if (!key.startsWith("table:") || key === exceptKey || autoSaving.current.has(key)) return;
+      if (!draft.lines?.length) return;
+      const tableId = Number(key.slice(6));
+      // Lúc mới mở POS danh sách bàn có thể chưa tải → lấy tên khi có kết quả
+      const tableName = () =>
+        (queryClient.getQueryData<any[]>(["tables"]) || tables).find((t: any) => t.id === tableId)?.name || `Bàn ${tableId}`;
+      const savedIds = new Set(draft.lines.map(line => line.lineId));
+      const itemCount = draft.lines.reduce((sum, line) => sum + line.quantity, 0);
+      autoSaving.current.add(key);
+      api.post("/api/v1/pos/orders", {
+        items: draft.lines.map(toOrderLine),
+        table_id: tableId,
+        status: "draft",
+        send_to_kitchen: false,
+        payments: [],
+        customer_id: draft.customer?.id || null,
+        voucher_code: draft.voucher?.code || null,
+        points_to_redeem: 0,
+      })
+        .then(() => {
+          // Món đã lên server: bỏ khỏi giỏ tạm (giữ món vừa thêm sau lúc gửi, nếu có)
+          const latest = readDrafts()[key];
+          const remaining = (latest?.lines || []).filter(line => !savedIds.has(line.lineId));
+          writeDraft(key, remaining.length ? { ...EMPTY_DRAFT, lines: remaining } : null);
+          setAllDrafts(readDrafts());
+          setCart(prev => prev.filter(line => !savedIds.has(line.lineId)));
+          notifyOtherTabs();
+          queryClient.invalidateQueries({ queryKey: ["orders"] });
+          toast.success(`Đã tự lưu ${tableName()} (${itemCount} món) — máy khác đã thấy.`);
+        })
+        .catch((err: any) => {
+          toast.error(`Chưa lưu được ${tableName()}:${err?.response?.data?.detail || "lỗi kết nối"}. Món vẫn giữ trên máy này.`);
+        })
+        .finally(() => autoSaving.current.delete(key));
+    });
+  };
+  // Bản mới nhất cho effect mount/unmount (tránh closure cũ)
+  const autoSaveRef = useRef(autoSaveHeldTables);
+  const currentKeyRef = useRef(currentKey);
+  useEffect(() => {
+    autoSaveRef.current = autoSaveHeldTables;
+    currentKeyRef.current = currentKey;
+  });
+
   /** Gắn đơn vào một bàn / mang về; giỏ đang làm dở được giữ lại cho bàn cũ. */
   const selectTarget = (target: OrderTarget | null) => {
     const nextKey = targetKeyOf(target);
@@ -754,6 +808,7 @@ function POSContent() {
     }
     // Đọc thẳng từ storage: tab khác có thể vừa sửa giỏ của bàn này
     if (currentKey) writeDraft(currentKey, currentDraft());
+    autoSaveHeldTables(nextKey);
     const nextHeld = nextKey ? readDrafts()[nextKey] : undefined;
     setAllDrafts(readDrafts());
 
@@ -814,6 +869,25 @@ function POSContent() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cart, customer, voucher, voucherCode, phoneSearch, paymentMethod, selectedTable, isTakeaway, openOrderId]);
+
+  // Mở POS / có mạng lại → lưu các bàn còn giỏ tạm trên máy này (trừ bàn tab này đang mở)
+  useEffect(() => {
+    if (!isOnline) return;
+    const restoredKey = targetKeyOf(readTabState()?.target ?? null);
+    autoSaveRef.current(currentKeyRef.current ?? restoredKey);
+  }, [isOnline]);
+
+  // Rời màn POS (sang trang khác) → bàn đang mở cũng được lưu. Giỏ đã được ghi
+  // vào storage liên tục ở effect trên nên chỉ cần gửi lên.
+  // (Chờ 1 nhịp: StrictMode ở dev gỡ rồi gắn lại ngay — không phải rời màn thật.)
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      setTimeout(() => { if (!mountedRef.current) autoSaveRef.current(null); }, 0);
+    };
+  }, []);
 
   // Tab khác trên máy này sửa giỏ → cập nhật danh sách; nếu là đúng bàn đang mở thì
   // lấy giỏ mới nhất (hai tab cùng một bàn thấy cùng một giỏ, không ai ghi mất của ai).
