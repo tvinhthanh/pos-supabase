@@ -28,6 +28,7 @@ import {
 } from "@/utils/productOptions";
 import { toast } from "@/components/Toaster";
 import { matchesSearch } from "@/utils/text";
+import { bulkRuleLabel, hasBulkRule, quantityDiscounts } from "@/utils/quantityDiscount";
 import { getBranchProfile, vietQrUrl } from "@/utils/rpc";
 import { PAYMENT_METHODS, isInBusinessDay, orderItemCount, paymentLabel, pendingKitchenItemCount } from "@/components/pos/helpers";
 import OrderHistoryTab from "@/components/pos/OrderHistoryTab";
@@ -493,7 +494,7 @@ function POSContent() {
   const subtotal = cart.reduce((sum, item) => sum + linePrice(item) * item.quantity, 0);
   const cartItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   
-  const getDiscount = () => {
+  const getVoucherDiscount = () => {
     if (!voucher) return 0;
     if (subtotal < voucher.min_order_value) return 0;
     if (voucher.discount_type === "amount") {
@@ -503,7 +504,12 @@ function POSContent() {
     }
   };
 
-  const discount = getDiscount();
+  // Giảm theo số lượng món (DB tính lại y hệt lúc thanh toán)
+  const productsById = new Map<number, any>((products || []).map((p: any) => [p.id, p]));
+  const qtyDiscountLines = quantityDiscounts(cart, productsById);
+  const qtyDiscount = qtyDiscountLines.reduce((sum, row) => sum + row.amount, 0);
+  const voucherDiscount = getVoucherDiscount();
+  const discount = Math.min(subtotal, voucherDiscount + qtyDiscount);
   const total = Math.max(0, subtotal - discount);
 
   // Xử lý tạo đơn hàng (Hỗ trợ Online & Offline)
@@ -1129,6 +1135,11 @@ function POSContent() {
                         {product.option_groups.map((group: any) => group.name).join(" · ")}
                       </span>
                     )}
+                    {hasBulkRule(product) && (
+                      <span className="mt-1 inline-flex rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
+                        {bulkRuleLabel(product)}
+                      </span>
+                    )}
                     <div className="flex justify-between items-center gap-2 mt-3">
                       <span className="min-w-0 truncate text-sm font-bold text-emerald-600 dark:text-emerald-400">
                         {product.option_groups?.length > 0 && <span className="mr-1 text-[10px] font-semibold text-slate-500">từ</span>}
@@ -1337,10 +1348,16 @@ function POSContent() {
               <span>Tạm tính</span>
               <span className="font-semibold text-slate-200">{subtotal.toLocaleString("vi-VN")}đ</span>
             </div>
-            {discount > 0 && (
+            {qtyDiscountLines.map(row => (
+              <div key={row.productId} className="flex justify-between gap-2 text-rose-400">
+                <span className="min-w-0 truncate">Giảm SL: {row.name} ×{row.quantity}</span>
+                <span className="shrink-0">-{row.amount.toLocaleString("vi-VN")}đ</span>
+              </div>
+            ))}
+            {voucherDiscount > 0 && (
               <div className="flex justify-between text-rose-400">
-                <span>Giảm giá chiết khấu</span>
-                <span>-{discount.toLocaleString("vi-VN")}đ</span>
+                <span>Giảm giá voucher</span>
+                <span>-{voucherDiscount.toLocaleString("vi-VN")}đ</span>
               </div>
             )}
             <div className="flex justify-between text-sm font-bold text-slate-100 pt-2 border-t border-slate-900">
