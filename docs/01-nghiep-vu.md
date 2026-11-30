@@ -76,6 +76,13 @@ Trình tự bắt buộc, **trọn vẹn trong 1 transaction**:
    10. Trừ kho + `stock_movements` → 11. `payments` + `cashbook` → 12. Loyalty +
    thống kê ca.
 
+**Một bàn chỉ một đơn mở** (bổ sung 11/2026, `20261129000100`). Trước bước 1, đơn có
+`table_id` khóa dòng bàn `FOR UPDATE`. Bàn đã có draft:
+- Lệnh draft (Lưu bàn / Báo bếp) → **gộp** vào đơn đó, trả `merged_into_order`.
+- Lệnh thanh toán thẳng → chặn (`22023`), máy phải tải lại bàn.
+
+Unique index `sales_orders_one_draft_per_table` là chốt chặn cuối.
+
 ### 4.2 Voucher (`crud/business.py:461`)
 
 | Kiểm tra | Lỗi |
@@ -115,11 +122,23 @@ final    = total_amount - discount
 - Gọi thêm món: chỉ kiểm/khấu trừ **phần chênh lệch** gọi thêm (`crud:606`).
 - Vòng đời món: `pending → sent_to_kitchen → served`, hoặc `kitchen_cancelled`
   (hủy món báo bếp → **hoàn kho** + ghi audit).
+- Báo bếp (`send_to_kitchen: true`) ghi trạng thái **trong RPC**, chỉ cho dòng mới.
+  Món đã `served` không bị đổi lại.
+- POS: chọn **bàn / Mang về** trước rồi mới vào món. Món chưa lưu giữ theo từng
+  bàn trên máy, rời màn hình không mất. Tab "Đang mở" liệt kê đơn chưa thanh toán.
+  Chi tiết ở [07](07-cap-nhat-pos-11-2026.md).
 
 ### 4.6 Đăng ký thành viên liền mạch
 
-Gõ SĐT khi thanh toán: chưa có → tạo mới; đã có → cộng dồn `total_spent` + `points`.
-`(branch_id, phone)` là duy nhất.
+Tìm khách theo **tên hoặc SĐT, không cần dấu** (RPC `search_customers`). Không thấy thì
+tạo mới: tên bắt buộc, **SĐT tùy chọn** (từ 11/2026). Đã có → cộng dồn `total_spent` +
+`points`. `(branch_id, phone)` là duy nhất khi có SĐT. Nhiều khách không SĐT vẫn hợp lệ.
+
+### 4.6b Món tặng
+
+Đánh dấu tặng một **phần** số lượng của dòng: dòng được tách, phần tặng có giá 0,
+`is_comp`, `comp_value`, `comp_reason`, `comp_by_id`. Khách Bạc/Vàng có lý do gợi ý
+"Tri ân khách hạng …". Báo cáo có trị giá bán **và chi phí giá vốn** của quà.
 
 ### 4.7 In ấn — 4 loại chứng từ (khổ K80/K57)
 
@@ -150,6 +169,10 @@ Nhập `opening_balance` = tiền đếm thực tế; `expected_balance` = số 
 từ `cashbook`; `discrepancy = |closing − expected|`.
 Lệch **> 50.000đ** → phát cảnh báo (`shifts.py:218`).
 Phát event `ShiftClosed`.
+
+**Doanh số "hôm nay"** tính theo **ngày bán hàng 6h → 6h hôm sau** (giờ máy POS), không
+theo ca. Ca có thể treo qua nhiều ngày. Quán bán từ trưa tới 2h đêm vẫn là một ngày.
+Tổng theo ca vẫn hiện riêng để đối soát két.
 
 **Lương** (`api/auth.py:290`): `total_hours = Σ(closed_at − opened_at)/3600`,
 `salary = round(total_hours × hourly_rate)` (mặc định 20.000đ/h).
@@ -239,7 +262,8 @@ ghi `product_price_history`). Từ chối → `rejected`, không thực thi gì.
 
 ## 10. Phân hệ H — Marketing & hạng thành viên
 
-**Hạng** (`api/marketing.py:66`), tính lại theo `total_spent`:
+**Hạng** (`api/marketing.py:66`), **tự cập nhật** mỗi khi `total_spent` đổi (trigger
+`customers_sync_tier`, từ 11/2026). Nút "Tính lại hạng" vẫn còn:
 
 | Hạng | Ngưỡng tích lũy |
 |---|---|
