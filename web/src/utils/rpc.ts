@@ -85,6 +85,8 @@ export interface BranchProfile {
   bank_bin: string;
   bank_account_no: string;
   bank_account_name: string;
+  /** Nội dung mã QR MoMo của quán (chuỗi EMV), không phải ảnh */
+  momo_qr_payload: string;
 }
 
 export const EMPTY_BRANCH_PROFILE: BranchProfile = {
@@ -99,6 +101,7 @@ export const EMPTY_BRANCH_PROFILE: BranchProfile = {
   bank_bin: "",
   bank_account_no: "",
   bank_account_name: "",
+  momo_qr_payload: "",
 };
 
 export async function getBranchProfile(): Promise<BranchProfile & { organization_name: string }> {
@@ -106,7 +109,7 @@ export async function getBranchProfile(): Promise<BranchProfile & { organization
   const [{ data: branch, error }, { data: org }] = await Promise.all([
     supabase
       .from("branches")
-      .select("receipt_name, receipt_tagline, address, receipt_landmark, phone, receipt_footer, receipt_slogan, logo_url, bank_bin, bank_account_no, bank_account_name")
+      .select("receipt_name, receipt_tagline, address, receipt_landmark, phone, receipt_footer, receipt_slogan, logo_url, bank_bin, bank_account_no, bank_account_name, momo_qr_payload")
       .eq("id", branchId)
       .single(),
     supabase.from("organizations").select("name").eq("id", organizationId).maybeSingle(),
@@ -205,4 +208,60 @@ export function vietQrUrl(profile: Pick<BranchProfile, "bank_bin" | "bank_accoun
     accountName: stripAccents(profile.bank_account_name || ""),
   });
   return `https://img.vietqr.io/image/${profile.bank_bin}-${encodeURIComponent(profile.bank_account_no)}-compact2.png?${params}`;
+}
+
+// ---------------------------------------------------------------------------
+// Tiền thu theo hình thức thanh toán (tiền mặt, MoMo, chuyển khoản...) trong khoảng thời gian
+// ---------------------------------------------------------------------------
+export interface PaymentMethodTotal {
+  method: string;
+  amount: number; // đã trừ phần hoàn tiền
+  count: number;
+}
+
+export async function getPaymentBreakdown(fromIso: string, toIso: string): Promise<PaymentMethodTotal[]> {
+  const { branchId } = await activeContext();
+  const { data, error } = await supabase
+    .from("payments")
+    .select("method, amount, refunded_amount")
+    .eq("branch_id", branchId)
+    .in("status", ["paid", "refunded"])
+    .gte("paid_at", fromIso)
+    .lt("paid_at", toIso)
+    .limit(10000);
+  if (error) toApiError(error);
+  const totals = new Map<string, PaymentMethodTotal>();
+  for (const row of data || []) {
+    const method = String(row.method);
+    const net = n(row.amount) - n(row.refunded_amount);
+    const t = totals.get(method) || { method, amount: 0, count: 0 };
+    t.amount += net;
+    t.count += 1;
+    totals.set(method, t);
+  }
+  return [...totals.values()].sort((a, b) => b.amount - a.amount);
+}
+
+// ---------------------------------------------------------------------------
+// Số phần đã bán của từng món (theo product_id) trong N ngày gần nhất.
+// Dùng để xếp món bán chạy lên đầu ở màn POS. Tính theo id nên đổi tên món không mất số.
+// ---------------------------------------------------------------------------
+export async function getProductSalesCounts(days = 30): Promise<Record<number, number>> {
+  const { branchId } = await activeContext();
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await supabase
+    .from("sales_order_items")
+    .select("product_id, quantity, sales_orders!inner(branch_id, date, status)")
+    .eq("sales_orders.branch_id", branchId)
+    .in("sales_orders.status", ["completed", "partially_refunded"])
+    .gte("sales_orders.date", since)
+    .not("product_id", "is", null)
+    .limit(50000);
+  if (error) toApiError(error);
+  const counts: Record<number, number> = {};
+  for (const row of data || []) {
+    const id = Number(row.product_id);
+    counts[id] = (counts[id] || 0) + n(row.quantity);
+  }
+  return counts;
 }
