@@ -30,7 +30,7 @@ import { toast } from "@/components/Toaster";
 import { matchesSearch } from "@/utils/text";
 import { bulkRuleLabel, hasBulkRule, quantityDiscounts } from "@/utils/quantityDiscount";
 import { getBranchProfile, vietQrUrl } from "@/utils/rpc";
-import { PAYMENT_METHODS, isInBusinessDay, orderItemCount, paymentLabel, pendingKitchenItemCount } from "@/components/pos/helpers";
+import { PAYMENT_METHODS, isInBusinessDay, orderCode, orderItemCount, paymentLabel, pendingKitchenItemCount } from "@/components/pos/helpers";
 import OrderHistoryTab from "@/components/pos/OrderHistoryTab";
 import KitchenTab from "@/components/pos/KitchenTab";
 import TablesTab from "@/components/pos/TablesTab";
@@ -341,7 +341,7 @@ function POSContent() {
       setActiveOrder(null);
       setCheckoutSuccess(
         data.merged_into_order
-          ? `Bàn vừa có đơn từ máy khác — đã gộp món vào đơn #${data.merged_into_order}.`
+          ? `Bàn vừa có đơn từ máy khác — đã gộp món vào đơn ${data.order_code || `#${data.merged_into_order}`}.`
           : data.status === "draft" ? "Đã lưu bàn / báo bếp." : "Đơn hàng thanh toán thành công."
       );
       setCheckoutError("");
@@ -350,6 +350,7 @@ function POSContent() {
       if (data.status === "completed") {
         setSelectedOrderForReceipt({
         id: data.id,
+        order_code: data.order_code,
         date: data.date,
         customer_name: data.customer_name,
         total_amount: data.total_amount,
@@ -640,6 +641,7 @@ function POSContent() {
   const handleViewReceipt = (order: any) => {
     setSelectedOrderForReceipt({
       id: order.id,
+      order_code: order.order_code,
       date: order.date,
       customer_name: order.customer_name,
       total_amount: order.total_amount,
@@ -686,7 +688,7 @@ function POSContent() {
     ? { kind: "table", table: selectedTable }
     : openOrderId ? { kind: "order", orderId: openOrderId }
     : isTakeaway ? { kind: "takeaway" } : null;
-  const targetLabel = selectedTable ? selectedTable.name : openOrderId ? `Đơn #${openOrderId}` : isTakeaway ? "Mang về" : "";
+  const targetLabel = selectedTable ? selectedTable.name : openOrderId ? `Đơn ${orderCode(openOrders.find((o: any) => o.id === openOrderId) || { id: openOrderId })}` : isTakeaway ? "Mang về" : "";
   const currentKey = targetKeyOf(currentTarget);
 
   // Khách / voucher lấy từ đơn trên server thì không giữ tạm — server cấp lại khi mở bàn,
@@ -730,7 +732,7 @@ function POSContent() {
         setCart(unsaved);
         setOpenOrderId(null);
         setIsTakeaway(unsaved.length > 0);
-        toast.error(`Đơn #${openOrderId} đã được thanh toán hoặc hủy.`);
+        toast.error(`Đơn ${orderCode(activeOrder || { id: openOrderId })} đã được thanh toán hoặc hủy.`);
         return;
       }
       if (orderSignature(serverOrder) === orderSignature(activeOrder)) return;
@@ -966,7 +968,7 @@ function POSContent() {
     const table = key.startsWith("table:") ? tables.find((t: any) => t.id === Number(key.slice(6))) : null;
     return {
       key,
-      label: key === "takeaway" ? "Mang về" : key.startsWith("order:") ? `Đơn #${key.slice(6)}` : table?.name || "Bàn đã xóa",
+      label: key === "takeaway" ? "Mang về" : key.startsWith("order:") ? `Đơn ${orderCode(openOrders.find((o: any) => o.id === Number(key.slice(6))) || { id: key.slice(6) })}` : table?.name || "Bàn đã xóa",
       itemCount: draft.lines.reduce((sum, item) => sum + item.quantity, 0),
       amount: draft.lines.reduce((sum, item) => sum + linePrice(item) * item.quantity, 0),
     };
@@ -1149,7 +1151,7 @@ function POSContent() {
                 </span>
                 <span className="block text-[11px] font-semibold text-slate-500">
                   {activeOrder
-                    ? `Đang có đơn #${activeOrder.id} · thêm món rồi bấm Báo bếp`
+                    ? `Đang có đơn ${orderCode(activeOrder)} · thêm món rồi bấm Báo bếp`
                     : isTakeaway ? "Chọn món rồi thanh toán" : "Bàn mới · chọn món rồi Báo bếp hoặc Thanh toán"}
                 </span>
               </div>
