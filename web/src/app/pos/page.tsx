@@ -30,7 +30,7 @@ import { toast } from "@/components/Toaster";
 import { matchesSearch } from "@/utils/text";
 import { bulkRuleLabel, hasBulkRule, quantityDiscounts } from "@/utils/quantityDiscount";
 import { getBranchProfile, getProductSalesCounts, vietQrUrl } from "@/utils/rpc";
-import { paymentQrDataUrl } from "@/utils/paymentQr";
+import { paymentQrDataUrl, supportsAmount, withAmount } from "@/utils/paymentQr";
 import { PAYMENT_METHODS, isInBusinessDay, orderCode, orderItemCount, paymentLabel, pendingKitchenItemCount } from "@/components/pos/helpers";
 import OrderHistoryTab from "@/components/pos/OrderHistoryTab";
 import KitchenTab from "@/components/pos/KitchenTab";
@@ -1497,9 +1497,15 @@ function POSContent() {
             );
           })()}
 
-          {/* MoMo: mã QR tĩnh của quán (ảnh web/public/momo-qr.png). Mã tĩnh không điền
-              sẵn số tiền, nên hiện số tiền to để khách tự nhập đúng. */}
-          {paymentMethod === "momo" && cart.length > 0 && <MomoQrPanel total={total} payload={branchProfile?.momo_qr_payload || ""} />}
+          {/* MoMo: mã QR của quán. Mã VietQR thì điền sẵn số tiền + nội dung; mã khác giữ
+              nguyên, hiện số tiền to để khách tự nhập đúng. */}
+          {paymentMethod === "momo" && cart.length > 0 && (
+            <MomoQrPanel
+              total={total}
+              payload={branchProfile?.momo_qr_payload || ""}
+              note={activeOrder?.order_code ? `Don ${activeOrder.order_code}` : "Thanh toan don hang"}
+            />
+          )}
 
           {/* Nút luôn nhìn thấy, kể cả khi phần trên (QR) phải cuộn.
               Mang về: bán đứt, chỉ thanh toán. Tại bàn: lưu / báo bếp / thanh toán. */}
@@ -1705,15 +1711,17 @@ export default function POS() {
 
 // Mã QR MoMo của quán: mã chủ quán tải lên ở Thông tin quán (lưu dạng nội dung, vẽ lại cho nét).
 // Chưa tải mã thì dùng ảnh dự phòng web/public/momo-qr.png.
-function MomoQrPanel({ total, payload }: { total: number; payload: string }) {
+function MomoQrPanel({ total, payload, note }: { total: number; payload: string; note: string }) {
   const [missing, setMissing] = useState(false);
   const [generated, setGenerated] = useState<string | null>(null);
+  const prefilled = Boolean(payload) && supportsAmount(payload) && total > 0;
+  const qrPayload = prefilled ? withAmount(payload, total, note) : payload;
   useEffect(() => {
     let alive = true;
     setGenerated(null);
-    if (payload) paymentQrDataUrl(payload).then((url) => { if (alive) setGenerated(url); }).catch(() => {});
+    if (qrPayload) paymentQrDataUrl(qrPayload).then((url) => { if (alive) setGenerated(url); }).catch(() => {});
     return () => { alive = false; };
-  }, [payload]);
+  }, [qrPayload]);
   const src = payload ? generated : "/momo-qr.png";
   return (
     <div className="p-3.5 bg-slate-900 border border-pink-500/30 rounded-2xl flex flex-col items-center space-y-2">
@@ -1738,7 +1746,9 @@ function MomoQrPanel({ total, payload }: { total: number; payload: string }) {
             Quét bằng MoMo hoặc app ngân hàng
           </span>
           <span className="text-lg font-bold text-slate-100">{total.toLocaleString("vi-VN")}đ</span>
-          <span className="text-[10px] text-slate-500 text-center">Khách nhập đúng số tiền này khi chuyển</span>
+          <span className="text-[10px] text-slate-500 text-center">
+            {prefilled ? "Số tiền đã điền sẵn trong mã — khách chỉ cần xác nhận" : "Khách nhập đúng số tiền này khi chuyển"}
+          </span>
         </>
       )}
     </div>
