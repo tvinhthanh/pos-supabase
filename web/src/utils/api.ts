@@ -140,6 +140,14 @@ function unsupportedFeature(feature: string): never {
 
 const ORDER_ITEMS_SELECT = "sales_order_items(*, products(name, price), sales_order_item_options(*))";
 
+/** Mã đơn theo ngày (DDMMYY-STT) do DB cấp; DB chưa có cột → undefined, màn hình về #id. */
+async function orderCodeOf(orderId: unknown): Promise<string | undefined> {
+  if (!orderId) return undefined;
+  const { data, error } = await supabase.from("sales_orders").select("order_code").eq("id", Number(orderId)).maybeSingle();
+  if (error) return undefined;
+  return (data as any)?.order_code || undefined;
+}
+
 function mapOrderItem(item: any) {
   const { sales_order_item_options, ...rest } = item;
   return {
@@ -906,6 +914,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
     return asResponse({
       ...data,
       id: data?.order_id,
+      order_code: await orderCodeOf(data?.order_id),
       date: new Date().toISOString(),
       customer_name: normalizeVietnameseText(payload?.customer_name || "Khách vãng lai"),
       payment_method: method,
@@ -933,6 +942,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
     return asResponse({
       ...data,
       id: data?.order_id,
+      order_code: await orderCodeOf(data?.order_id),
       date: new Date().toISOString(),
       customer_name: normalizeVietnameseText(payload?.customer_name || "Khách vãng lai"),
       payment_method: payload?.payment_method || payload?.payments?.[0]?.method || "cash",
