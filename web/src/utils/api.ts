@@ -1273,7 +1273,7 @@ async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<
     const { data: order } = await getSupabase().from("sales_orders").select("final_amount").eq("id", orderId).single();
     const { data, error } = await getSupabase().rpc("refund_order", {
       p_branch_id: branchId,
-      p_payload: { order_id: orderId, payment_id: null, amount: order?.final_amount || 0, reason: payload?.reason || "Cancel order" },
+      p_payload: { order_id: orderId, payment_id: null, amount: order?.final_amount || 0, reason: String(payload?.reason || "").trim() },
     });
     if (error) toApiError(error);
     return asResponse(data);

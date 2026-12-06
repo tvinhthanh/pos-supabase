@@ -665,9 +665,15 @@ function POSContent() {
   };
 
   const handleCancelOrder = (orderId: number) => {
-    const reason = prompt("Nhập lý do hủy đơn hàng này:");
-    if (reason === null) return; // Cancelled prompt
-    cancelOrderMutation.mutate({ orderId, reason: reason || "Yêu cầu từ nhân viên" });
+    const code = orderCode(visibleOrderHistory.find((o: any) => o.id === orderId) || { id: orderId });
+    const reason = prompt(`Hủy đơn ${code}? Tiền sẽ được hoàn và trừ khỏi doanh số.
+Nhập lý do hủy (bắt buộc):`);
+    if (reason === null) return; // Bấm Hủy trên hộp thoại
+    if (!reason.trim()) {
+      toast.error("Phải nhập lý do mới hủy được đơn.");
+      return;
+    }
+    cancelOrderMutation.mutate({ orderId, reason: reason.trim() });
   };
 
   const handleRestoreOrder = (orderId: number) => {
