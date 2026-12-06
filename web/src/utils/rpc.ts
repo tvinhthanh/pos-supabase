@@ -18,6 +18,18 @@ async function call<T>(fn: string, args: Record<string, unknown>): Promise<T> {
 }
 
 // ---------------------------------------------------------------------------
+// Khôi phục đơn đã hủy / đã hoàn tiền (chủ quán, quản lý)
+// ---------------------------------------------------------------------------
+export async function restoreOrder(orderId: number, reason: string) {
+  const { branchId } = await activeContext();
+  return call<{ order_id: number; restored_amount: number }>("restore_order", {
+    p_branch_id: branchId,
+    p_order_id: orderId,
+    p_reason: reason,
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Đổi giá gốc món
 // ---------------------------------------------------------------------------
 export interface PriceChangeResult {
