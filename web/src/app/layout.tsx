@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import Providers from "./providers";
 import AuthGuard from "@/components/AuthGuard";
@@ -7,6 +7,15 @@ import RoleLayout from "@/components/RoleLayout";
 export const metadata: Metadata = {
   title: "POS - Quản lý quán",
   description: "Hệ thống quản lý bán hàng, kho, sổ quỹ và báo cáo cho một quán.",
+};
+
+// Khoá zoom trên mobile: POS dùng như app, pinch/double-tap zoom làm lệch giao diện.
+// maximumScale=1 cũng chặn iOS tự zoom khi focus vào ô input.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
 };
 
 export default function RootLayout({
@@ -35,6 +44,12 @@ export default function RootLayout({
               }
             } catch (e) {}
           })();
+        `}} />
+        {/* iOS Safari bỏ qua user-scalable=no, nên chặn pinch-zoom bằng sự kiện gesture */}
+        <script dangerouslySetInnerHTML={{ __html: `
+          ['gesturestart','gesturechange','gestureend'].forEach(function(t) {
+            document.addEventListener(t, function(e) { e.preventDefault(); }, { passive: false });
+          });
         `}} />
       </head>
       <body className="antialiased bg-slate-950 text-slate-100 min-h-screen">

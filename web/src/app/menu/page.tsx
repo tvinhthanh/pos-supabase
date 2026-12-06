@@ -116,6 +116,9 @@ export default function MenuOptionsPage() {
   const [newProductImage, setNewProductImage] = useState<File | null>(null);
   const [newProductPreview, setNewProductPreview] = useState<string | null>(null);
   const [imageTarget, setImageTarget] = useState<number | null>(null);
+  // Sửa tên / danh mục món. Giá không sửa ở đây: đổi giá phải qua quy trình duyệt (nút "Đổi giá").
+  const [productEdit, setProductEdit] = useState<{ id: number; name: string; category: string } | null>(null);
+  const [productEditError, setProductEditError] = useState("");
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   // Ảnh xem trước trong form Thêm món: tạo object URL và thu hồi khi đổi/đóng
@@ -253,6 +256,26 @@ export default function MenuOptionsPage() {
     },
     onError: (err: any) => toast.error(errorMessage(err, "Xóa món thất bại.")),
   });
+
+  const updateProductMutation = useMutation({
+    mutationFn: async (p: { id: number; name: string; category: string }) =>
+      (await api.patch(`/api/v1/pos/products/${p.id}`, { name: p.name, category: p.category })).data,
+    onSuccess: () => {
+      setProductEdit(null);
+      setProductEditError("");
+      refreshMenu();
+      toast.success("Đã cập nhật món.");
+    },
+    onError: (err: any) => setProductEditError(errorMessage(err, "Cập nhật món thất bại.")),
+  });
+
+  const handleUpdateProduct = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!productEdit) return;
+    const name = productEdit.name.trim();
+    if (!name) return setProductEditError("Nhập tên món.");
+    updateProductMutation.mutate({ id: productEdit.id, name, category: productEdit.category.trim() });
+  };
 
   const handleDeleteProduct = (product: { id: number; name: string }) => {
     if (!confirm(`Xóa món "${product.name}" khỏi thực đơn?\nĐơn hàng và báo cáo cũ vẫn giữ nguyên.`)) return;
@@ -555,7 +578,7 @@ export default function MenuOptionsPage() {
                 <th className="px-5 py-3 font-semibold">Danh mục</th>
                 <th className="px-5 py-3 text-right font-semibold">Giá gốc</th>
                 <th className="px-5 py-3 font-semibold">Tùy chọn</th>
-                {canManagePrice && <th className="py-3 pr-5" aria-label="Thao tác" />}
+                {canManagePrice && <th className="sticky right-0 bg-slate-900 py-3 pr-5" aria-label="Thao tác" />}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -638,7 +661,20 @@ export default function MenuOptionsPage() {
                     </div>
                   </td>
                   {canManagePrice && (
-                    <td className="py-3 pr-5 text-right">
+                    // Ghim cột thao tác bên phải: trên điện thoại bảng cuộn ngang nhưng nút Sửa/Xóa luôn thấy
+                    <td className="sticky right-0 bg-slate-900 py-3 pl-2 pr-3 text-right sm:pr-5">
+                      <div className="flex items-center justify-end gap-1">
+                      <button
+                        onClick={() => {
+                          setProductEditError("");
+                          setProductEdit({ id: product.id, name: product.name || "", category: product.category || "" });
+                        }}
+                        className="flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:border-indigo-500 hover:text-indigo-500"
+                        aria-label={`Sửa món ${product.name}`}
+                        title="Sửa món"
+                      >
+                        <Edit className="h-3 w-3" /> Sửa
+                      </button>
                       <button
                         onClick={() => handleDeleteProduct(product)}
                         disabled={deleteProductMutation.isPending && deleteProductMutation.variables === product.id}
@@ -650,6 +686,7 @@ export default function MenuOptionsPage() {
                           ? <Loader2 className="h-4 w-4 animate-spin" />
                           : <Trash2 className="h-4 w-4" />}
                       </button>
+                      </div>
                     </td>
                   )}
                 </tr>
@@ -1234,6 +1271,57 @@ export default function MenuOptionsPage() {
               className="w-full rounded-xl bg-indigo-600 py-2.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
             >
               {createProductMutation.isPending ? (newProductImage ? "Đang tạo & tải ảnh…" : "Đang tạo…") : "Tạo món"}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {productEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <form onSubmit={handleUpdateProduct} className="relative w-full max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
+            <button type="button" onClick={() => setProductEdit(null)} className="absolute right-4 top-4 text-slate-500 hover:text-slate-100" aria-label="Đóng">
+              <X className="h-5 w-5" />
+            </button>
+            <h3 className="text-lg font-bold text-slate-100">Sửa món</h3>
+            <div>
+              <label className={labelClass} htmlFor="edit-product-name">Tên món</label>
+              <input
+                id="edit-product-name"
+                value={productEdit.name}
+                onChange={(e) => setProductEdit({ ...productEdit, name: e.target.value })}
+                className={inputClass}
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className={labelClass} htmlFor="edit-product-category">Danh mục</label>
+              <input
+                id="edit-product-category"
+                list="edit-product-categories"
+                value={productEdit.category}
+                onChange={(e) => setProductEdit({ ...productEdit, category: e.target.value })}
+                placeholder="VD: Ăn vặt"
+                className={inputClass}
+              />
+              <datalist id="edit-product-categories">
+                {categories.map((category) => <option key={category} value={category} />)}
+              </datalist>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Giá, ảnh và giảm theo số lượng sửa bằng các nút ngay trên dòng món.
+            </p>
+            {productEditError && (
+              <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-semibold text-rose-500">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{productEditError}</span>
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={updateProductMutation.isPending}
+              className="w-full rounded-xl bg-indigo-600 py-2.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
+            >
+              {updateProductMutation.isPending ? "Đang lưu…" : "Lưu thay đổi"}
             </button>
           </form>
         </div>
