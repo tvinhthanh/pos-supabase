@@ -4,7 +4,7 @@ import React from "react";
 import { ChevronRight, ClipboardList, PencilLine, ShoppingBag } from "lucide-react";
 
 import { lineDisplayName } from "@/utils/productOptions";
-import { orderItemCount } from "@/components/pos/helpers";
+import { orderCode, orderItemCount } from "@/components/pos/helpers";
 
 interface HeldSummary {
   key: string;
@@ -85,7 +85,7 @@ export default function OpenOrdersTab({ orders, tables, held, onOpenTable, onOpe
                   type="button"
                   key={order.id}
                   onClick={() => (table ? onOpenTable(table) : onOpenOrder(order))}
-                  title={`Mở ${table ? table.name : `đơn #${order.id}`} để thêm món / thanh toán`}
+                  title={`Mở ${table ? table.name : `đơn ${orderCode(order)}`} để thêm món / thanh toán`}
                   className="group flex flex-col rounded-2xl border border-slate-800 bg-slate-950/70 p-4 text-left transition-all hover:border-indigo-500"
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -94,7 +94,7 @@ export default function OpenOrdersTab({ orders, tables, held, onOpenTable, onOpe
                         {table?.name || "Không gắn bàn"}
                       </span>
                       <span className="block text-[11px] font-semibold text-slate-500">
-                        #{order.id} · {sinceLabel(order.date)}
+                        {orderCode(order)} · {sinceLabel(order.date)}
                         {order.customer_name ? ` · ${order.customer_name}` : ""}
                       </span>
                     </div>

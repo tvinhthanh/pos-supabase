@@ -17,6 +17,8 @@ interface ReceiptItem {
 
 export interface ReceiptData {
   id: number;
+  /** Mã đơn theo ngày (DDMMYY-STT); đơn offline / cũ không có */
+  order_code?: string;
   date: string;
   customer_name?: string;
   total_amount: number;
@@ -147,7 +149,7 @@ export function buildReceiptHtml(order: ReceiptData, store: ReceiptStore) {
       <hr class="rc-hr" />
       <p class="rc-title rc-center">HÓA ĐƠN BÁN HÀNG</p>
       <div class="rc-meta">
-        <div class="rc-row"><span>Số HĐ</span><b>#${escapeHtml(order.id)}</b></div>
+        <div class="rc-row"><span>Số HĐ</span><b>${escapeHtml(order.order_code || `#${order.id}`)}</b></div>
         <div class="rc-row"><span>Thời gian</span><span>${escapeHtml(formatDate(order.date))}</span></div>
         <div class="rc-row"><span>Khách hàng</span><span>${escapeHtml(normalizeVietnameseText(order.customer_name || "Khách vãng lai"))}</span></div>
         <div class="rc-row"><span>Thanh toán</span><span>${escapeHtml(normalizeVietnameseText(order.payment_method || ""))}</span></div>
@@ -190,7 +192,7 @@ export default function ReceiptModal({ isOpen, onClose, order }: ReceiptModalPro
       <html>
         <head>
           <meta charset="utf-8" />
-          <title>Hóa đơn #${escapeHtml(order.id)}</title>
+          <title>Hóa đơn ${escapeHtml(order.order_code || `#${order.id}`)}</title>
           <base href="${window.location.origin}/" />
           <style>
             @page { size: 80mm auto; margin: 0; }
