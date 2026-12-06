@@ -1,0 +1,396 @@
+set client_encoding = 'UTF8';
+
+-- Khôi phục đơn đã hủy (chủ quán / quản lý).
+-- refunds và cashbook là sổ cái append-only nên không xóa khoản hoàn: ghi một dòng
+-- refund_reversals đánh dấu khoản hoàn đã bị đảo, và ghi sổ quỹ một khoản THU tương ứng.
+-- Mọi chỗ cộng tiền hoàn (refund_order, get_financial_report) bỏ qua khoản đã đảo.
+
+create table if not exists public.refund_reversals (
+  id              bigint generated always as identity primary key,
+  organization_id bigint not null references public.organizations(id) on delete cascade,
+  branch_id       bigint not null references public.branches(id) on delete cascade,
+  refund_id       bigint not null unique references public.refunds(id) on delete cascade,
+  order_id        bigint not null references public.sales_orders(id) on delete cascade,
+  reason          text,
+  created_by_id   uuid references public.profiles(id) on delete set null,
+  created_at      timestamptz not null default now()
+);
+create index if not exists refund_reversals_order_idx on public.refund_reversals (order_id);
+
+alter table public.refund_reversals enable row level security;
+drop policy if exists refund_reversals_select on public.refund_reversals;
+create policy refund_reversals_select on public.refund_reversals
+  for select to authenticated using (app.can_access_branch(branch_id));
+revoke all on public.refund_reversals from anon, authenticated;
+grant select on public.refund_reversals to authenticated;
+
+drop trigger if exists refund_reversals_append_only on public.refund_reversals;
+create trigger refund_reversals_append_only
+  before update or delete on public.refund_reversals
+  for each row execute function app.forbid_mutation();
+
+-- Số tiền đang bị hoàn của một đơn (bỏ khoản đã khôi phục)
+create or replace function app.order_active_refunds(p_order_id bigint) returns bigint
+language sql stable set search_path = '' as $$
+  select coalesce(sum(r.amount), 0)::bigint
+  from public.refunds r
+  where r.order_id = p_order_id
+    and not exists (select 1 from public.refund_reversals v where v.refund_id = r.id);
+$$;
+
+-- Dựng lại doanh số ca đang mở từ các đơn của ca (đơn còn hiệu lực, trừ phần đang hoàn).
+-- Tự sửa luôn số ca bị lệch do hủy đơn trước đây hoặc sửa tay trong DB.
+create or replace function app.recalc_shift_totals(p_shift_id bigint) returns void
+language plpgsql set search_path = '' as $$
+begin
+  if p_shift_id is null then
+    return;
+  end if;
+  update public.shifts s
+     set total_sales  = t.sales,
+         total_orders = t.orders
+    from (
+      select coalesce(sum(o.final_amount - app.order_active_refunds(o.id)), 0)::bigint as sales,
+             count(*)::integer as orders
+      from public.sales_orders o
+      where o.shift_id = p_shift_id
+        and o.status in ('completed', 'partially_refunded')
+    ) t
+   where s.id = p_shift_id
+     and s.status = 'open';
+end;
+$$;
+
+create or replace function public.refund_order(
+  p_branch_id bigint,
+  p_payload   jsonb
+) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_org              bigint;
+  v_order            record;
+  v_payment          record;
+  v_refund_id        bigint;
+  v_amount           bigint := (p_payload->>'amount')::bigint;
+  v_payment_id       bigint := nullif(p_payload->>'payment_id', '')::bigint;
+  v_reason           text := p_payload->>'reason';
+  v_total_refunded   bigint;
+  v_order_refunded   bigint;
+begin
+  perform app.assert_branch_access(p_branch_id);
+  perform app.assert_role(array[
+    'owner'::app.user_role,
+    'manager'::app.user_role,
+    'superadmin'::app.user_role
+  ]);
+  perform app.assert_service(p_branch_id, 'pos_fb');
+
+  if v_amount <= 0 then
+    raise exception 'So tien hoan phai lon hon 0.' using errcode = '22023';
+  end if;
+
+  select * into v_order
+  from public.sales_orders
+  where id = (p_payload->>'order_id')::bigint
+    and branch_id = p_branch_id
+  for update;
+
+  if not found then
+    raise exception 'Don hang khong ton tai trong chi nhanh.' using errcode = '22023';
+  end if;
+
+  if v_order.status not in ('completed', 'partially_refunded') then
+    raise exception 'Chi co the hoan tien don hang da hoan tat.' using errcode = '22023';
+  end if;
+
+  v_order_refunded := app.order_active_refunds(v_order.id);
+
+  if v_order_refunded + v_amount > v_order.final_amount then
+    raise exception 'Tong tien hoan vuot qua gia tri don hang con lai.' using errcode = '22023';
+  end if;
+
+  if v_payment_id is not null then
+    select * into v_payment
+    from public.payments
+    where id = v_payment_id
+      and order_id = v_order.id
+      and status in ('paid', 'refunded')
+    for update;
+  else
+    select * into v_payment
+    from public.payments
+    where order_id = v_order.id
+      and status in ('paid', 'refunded')
+      and amount - refunded_amount >= v_amount
+    order by id
+    limit 1
+    for update;
+  end if;
+
+  if not found then
+    raise exception 'Khong tim thay khoan thanh toan phu hop de hoan.' using errcode = '22023';
+  end if;
+
+  if v_payment.amount - v_payment.refunded_amount < v_amount then
+    raise exception 'So tien hoan vuot qua so tien con lai cua payment.' using errcode = '22023';
+  end if;
+
+  v_org := v_order.organization_id;
+
+  insert into public.refunds (
+    organization_id, branch_id, order_id, payment_id, amount,
+    reason, created_by_id, approved_by_id
+  ) values (
+    v_org, p_branch_id, v_order.id, v_payment.id, v_amount,
+    v_reason, auth.uid(), auth.uid()
+  )
+  returning id into v_refund_id;
+
+  update public.payments
+     set refunded_amount = refunded_amount + v_amount,
+         status = case
+           when refunded_amount + v_amount = amount then 'refunded'::app.payment_status
+           else status
+         end
+   where id = v_payment.id;
+
+  v_total_refunded := app.order_active_refunds(v_order.id);
+
+  update public.sales_orders
+     set status = case
+       when v_total_refunded >= final_amount then 'refunded'::app.order_status
+       else 'partially_refunded'::app.order_status
+     end
+   where id = v_order.id;
+
+  perform app.recalc_shift_totals(v_order.shift_id);
+
+  perform app.log_cashbook(
+    v_org, p_branch_id, 'chi', 'Hoan tien', v_amount, v_payment.method,
+    coalesce(v_reason, format('Hoan tien don hang #%s', v_order.id)),
+    v_order.shift_id, 'refund', v_refund_id
+  );
+
+  if v_order.customer_id is not null then
+    perform set_config('app.ledger_write', 'on', true);
+    update public.customers
+       set points = greatest(0, points - floor(v_amount / 1000)::bigint),
+           total_spent = greatest(0, total_spent - v_amount)
+     where id = v_order.customer_id;
+    perform set_config('app.ledger_write', 'off', true);
+  end if;
+
+  perform app.emit_event(v_org, p_branch_id, 'OrderRefunded',
+    jsonb_build_object(
+      'order_id', v_order.id,
+      'refund_id', v_refund_id,
+      'amount', v_amount,
+      'total_refunded', v_total_refunded
+    ));
+
+  return jsonb_build_object(
+    'refund_id', v_refund_id,
+    'order_id', v_order.id,
+    'amount', v_amount,
+    'total_refunded', v_total_refunded,
+    'order_status', case
+      when v_total_refunded >= v_order.final_amount then 'refunded'
+      else 'partially_refunded'
+    end
+  );
+end;
+$$;
+
+revoke all on function public.refund_order(bigint, jsonb) from public, anon;
+grant execute on function public.refund_order(bigint, jsonb) to authenticated;
+
+create or replace function public.get_financial_report(
+  p_branch_id bigint,
+  p_from      timestamptz default null,
+  p_to        timestamptz default null
+) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_from        timestamptz := coalesce(p_from, '-infinity'::timestamptz);
+  v_to          timestamptz := coalesce(p_to, 'infinity'::timestamptz);
+  v_gross       bigint := 0;
+  v_orders      integer := 0;
+  v_refunds     bigint := 0;
+  v_cogs        bigint := 0;
+  v_expenses    bigint := 0;
+  v_revenue     bigint;
+  v_gross_profit bigint;
+  v_by_category jsonb;
+begin
+  perform app.assert_branch_access(p_branch_id);
+  perform app.assert_role(array[
+    'owner'::app.user_role,
+    'manager'::app.user_role,
+    'superadmin'::app.user_role
+  ]);
+  perform app.assert_service(p_branch_id, 'cashbook');
+
+  select coalesce(sum(o.final_amount), 0), count(*)
+    into v_gross, v_orders
+  from public.sales_orders o
+  where o.branch_id = p_branch_id
+    and o.date between v_from and v_to
+    and o.status in ('completed', 'partially_refunded', 'refunded');
+
+  select coalesce(sum(r.amount), 0)
+    into v_refunds
+  from public.refunds r
+  where r.branch_id = p_branch_id
+    and r.created_at between v_from and v_to
+    and not exists (select 1 from public.refund_reversals v where v.refund_id = r.id);
+
+  select coalesce(sum(i.cost_snapshot * i.quantity), 0)
+    into v_cogs
+  from public.sales_order_items i
+  join public.sales_orders o on o.id = i.order_id
+  where o.branch_id = p_branch_id
+    and o.date between v_from and v_to
+    and o.status in ('completed', 'partially_refunded')
+    and i.status <> 'kitchen_cancelled';
+
+  select coalesce(sum(e.amount), 0)
+    into v_expenses
+  from public.expenses e
+  where e.branch_id = p_branch_id
+    and e.date between v_from and v_to;
+
+  select coalesce(jsonb_agg(row_to_json(t)), '[]'::jsonb)
+    into v_by_category
+  from (
+    select e.category_name as category, sum(e.amount)::bigint as amount
+    from public.expenses e
+    where e.branch_id = p_branch_id
+      and e.date between v_from and v_to
+    group by e.category_name
+    order by sum(e.amount) desc
+  ) t;
+
+  v_revenue      := v_gross - v_refunds;
+  v_gross_profit := v_revenue - v_cogs;
+
+  return jsonb_build_object(
+    'from',              nullif(v_from, '-infinity'::timestamptz),
+    'to',                nullif(v_to,  'infinity'::timestamptz),
+    'gross_revenue',     v_gross,
+    'refunds',           v_refunds,
+    'revenue',           v_revenue,
+    'cogs',              v_cogs,
+    'gross_profit',      v_gross_profit,
+    'total_expenses',    v_expenses,
+    'net_profit',        v_gross_profit - v_expenses,
+    'estimated_tax',     round(v_revenue * 0.015)::bigint,
+    'orders_count',      v_orders,
+    'average_order_value',
+      case when v_orders > 0 then round(v_revenue::numeric / v_orders)::bigint else 0 end,
+    'expenses_by_category', v_by_category
+  );
+end;
+$$;
+
+revoke all on function public.get_financial_report(bigint, timestamptz, timestamptz) from public, anon;
+grant execute on function public.get_financial_report(bigint, timestamptz, timestamptz) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- RPC: Khôi phục đơn đã hủy / đã hoàn tiền về "Hoàn tất"
+-- ---------------------------------------------------------------------------
+create or replace function public.restore_order(
+  p_branch_id bigint,
+  p_order_id  bigint,
+  p_reason    text default null
+) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_order   record;
+  v_pay     record;
+  v_refund  record;
+  v_amount  bigint := 0;
+  v_reason  text := nullif(btrim(coalesce(p_reason, '')), '');
+begin
+  perform app.assert_branch_access(p_branch_id);
+  perform app.assert_role(array[
+    'owner'::app.user_role,
+    'manager'::app.user_role,
+    'superadmin'::app.user_role
+  ]);
+  perform app.assert_service(p_branch_id, 'pos_fb');
+
+  if v_reason is null then
+    raise exception 'Nhập lý do khôi phục đơn.' using errcode = '22023';
+  end if;
+
+  select * into v_order
+  from public.sales_orders
+  where id = p_order_id and branch_id = p_branch_id
+  for update;
+
+  if not found then
+    raise exception 'Đơn hàng không tồn tại trong chi nhánh.' using errcode = '22023';
+  end if;
+
+  -- 'completed' + còn khoản hoàn: đơn đã bị sửa tay trạng thái trong DB
+  if v_order.status not in ('refunded', 'partially_refunded', 'completed') then
+    raise exception 'Chỉ khôi phục được đơn đã hủy / đã hoàn tiền.' using errcode = '22023';
+  end if;
+
+  for v_refund in
+    select r.* from public.refunds r
+    where r.order_id = v_order.id
+      and not exists (select 1 from public.refund_reversals v where v.refund_id = r.id)
+    order by r.id
+  loop
+    insert into public.refund_reversals (organization_id, branch_id, refund_id, order_id, reason, created_by_id)
+    values (v_order.organization_id, p_branch_id, v_refund.id, v_order.id, v_reason, auth.uid());
+    v_amount := v_amount + v_refund.amount;
+  end loop;
+
+  if v_amount = 0 then
+    raise exception 'Đơn này không có khoản hủy / hoàn tiền nào để khôi phục.' using errcode = '22023';
+  end if;
+
+  -- Trả lại tiền vào từng khoản thanh toán + ghi sổ quỹ khoản thu (két nhận lại tiền)
+  for v_pay in
+    select * from public.payments
+    where order_id = v_order.id and refunded_amount > 0
+    order by id
+    for update
+  loop
+    update public.payments
+       set refunded_amount = 0,
+           status = 'paid'::app.payment_status
+     where id = v_pay.id;
+
+    perform app.log_cashbook(
+      v_order.organization_id, p_branch_id, 'thu', 'Khôi phục đơn', v_pay.refunded_amount, v_pay.method,
+      format('Khôi phục đơn #%s: %s', v_order.id, v_reason),
+      v_order.shift_id, 'order_restore', v_order.id
+    );
+  end loop;
+
+  update public.sales_orders set status = 'completed' where id = v_order.id;
+
+  perform app.recalc_shift_totals(v_order.shift_id);
+
+  if v_order.customer_id is not null then
+    perform set_config('app.ledger_write', 'on', true);
+    update public.customers
+       set points = points + floor(v_amount / 1000)::bigint,
+           total_spent = total_spent + v_amount
+     where id = v_order.customer_id;
+    perform set_config('app.ledger_write', 'off', true);
+  end if;
+
+  perform app.write_audit(v_order.organization_id, p_branch_id, 'OrderRestored',
+    format('Khôi phục đơn #%s (%s đ): %s', v_order.id, v_amount, v_reason));
+  perform app.emit_event(v_order.organization_id, p_branch_id, 'OrderRestored',
+    jsonb_build_object('order_id', v_order.id, 'amount', v_amount));
+
+  return jsonb_build_object('order_id', v_order.id, 'restored_amount', v_amount, 'order_status', 'completed');
+end;
+$$;
+revoke all on function public.restore_order(bigint, bigint, text) from public, anon;
+grant execute on function public.restore_order(bigint, bigint, text) to authenticated;
