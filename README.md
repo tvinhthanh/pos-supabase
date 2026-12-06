@@ -68,6 +68,8 @@ The migration is documented, in order:
 | [04-ke-hoach.md](docs/04-ke-hoach.md) | Remaining work, staged |
 | [05-van-de-phat-hien.md](docs/05-van-de-phat-hien.md) | **26 defects found in the original, with the keep-or-fix decision for each** |
 | [06-production-go-live-checklist.md](docs/06-production-go-live-checklist.md) | Production env, auth, DB, storage, deploy |
+| [07-cap-nhat-pos-11-2026.md](docs/07-cap-nhat-pos-11-2026.md) | November 2026 POS changes: table-first flow, one open order per table, customer search |
+| [08-cap-nhat-pos-12-2026.md](docs/08-cap-nhat-pos-12-2026.md) | December 2026: quantity discounts, auto-save held tables, daily order codes, MoMo QR with amount |
 
 Document 05 is the one worth reading. Rewriting a system is the only review that
 forces you to justify every decision the first version made, and writing the

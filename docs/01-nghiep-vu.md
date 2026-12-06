@@ -83,6 +83,10 @@ Trình tự bắt buộc, **trọn vẹn trong 1 transaction**:
 
 Unique index `sales_orders_one_draft_per_table` là chốt chặn cuối.
 
+**Mã đơn theo ngày** (12/2026, `20261206000200`). Trigger cấp `order_code` = `DDMMYY-STT`
+lúc tạo đơn. Ngày là ngày bán hàng giờ VN (từ 6h sáng), STT đếm lại mỗi ngày riêng từng
+chi nhánh, không bao giờ trùng. `id` vẫn là khóa. Chi tiết ở [08](08-cap-nhat-pos-12-2026.md).
+
 ### 4.2 Voucher (`crud/business.py:461`)
 
 | Kiểm tra | Lỗi |
@@ -107,9 +111,12 @@ Hoàn tiền → trừ ngược `floor(amount/1000)` điểm và `total_spent`, 
 ### 4.4 Chốt số tiền
 
 ```
-discount = min(voucher_discount + redeem_value, total_amount)
+discount = min(voucher_discount + quantity_discount + redeem_value, total_amount)
 final    = total_amount - discount
 ```
+
+**Giảm theo số lượng** (12/2026): món có `bulk_min_qty` / `bulk_discount` thì giảm
+`floor(SL / bulk_min_qty) × bulk_discount`, bỏ món tặng. Chỉ tính khi đơn `completed`.
 
 - Đơn `completed`: `Σ payments.amount` **phải bằng** `final` — lệch là chặn.
 - Đơn `draft`: **không được** có payment.
@@ -127,6 +134,8 @@ final    = total_amount - discount
 - POS: chọn **bàn / Mang về** trước rồi mới vào món. Món chưa lưu giữ theo từng
   bàn trên máy, rời màn hình không mất. Tab "Đang mở" liệt kê đơn chưa thanh toán.
   Chi tiết ở [07](07-cap-nhat-pos-11-2026.md).
+- Rời bàn (đổi bàn, rời màn POS) thì món chưa lưu của bàn **tự lưu thành draft**,
+  không báo bếp, để máy khác thấy. Lỗi thì giữ món trên máy. Xem [08](08-cap-nhat-pos-12-2026.md).
 
 ### 4.6 Đăng ký thành viên liền mạch
 
