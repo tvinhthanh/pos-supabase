@@ -14,7 +14,7 @@ Ký hiệu trạng thái:
 | Nhóm | Xong | Một phần | Chưa làm |
 |---|---:|---:|---:|
 | Auth & tài khoản | 3 | 1 | 5 |
-| POS / bán hàng | 8 | 1 | 3 |
+| POS / bán hàng | 10 | 1 | 1 |
 | Kho & NCC | 7 | – | – |
 | Sổ quỹ & chi phí | 4 | 1 | – |
 | Ca làm việc | 3 | – | 1 |
@@ -55,13 +55,13 @@ Ký hiệu trạng thái:
 | `POST /products` | `.from('products').insert()` — policy `products_write` | ✅ |
 | `PATCH /products/{id}` (đổi giá → chờ duyệt) | `.update()` cho cột khác; giá → `rpc('request_price_change')` (trigger `products_price_guard` chặn sửa thẳng) | ✅ |
 | `DELETE /products/{id}` | `.update({is_active:false})` | ✅ |
-| `GET /customers`, `GET /customers/search` | `.from('customers')…eq('phone', …)` | ✅ |
+| `GET /customers`, `GET /customers/search` | **`rpc('search_customers')`**: tên không dấu hoặc SĐT theo chữ số | ✅ |
 | `POST /customers` | `.from('customers').insert()` — policy ép `points=0, total_spent=0` | ✅ |
 | `GET /vouchers`, `GET /vouchers/{code}` | `.from('vouchers')` | ✅ |
 | `GET /orders` | `.from('sales_orders').select('*, sales_order_items(*)')` | ✅ |
-| `POST /orders` | **`rpc('create_sales_order')`** | ✅ |
-| `POST /orders/{id}/items` (gọi thêm món) | RPC `add_items_to_order()` | ⬜ |
-| `POST /orders/{id}/checkout` (thanh toán đơn nháp) | RPC `checkout_draft_order()` | ⬜ |
+| `POST /orders` | **`rpc('create_sales_order')`**: khóa bàn, gộp vào draft sẵn có của bàn, báo bếp trong transaction | ✅ |
+| `POST /orders/{id}/items` (gọi thêm món) | `rpc('complete_draft_order')` với `status='draft'` (pos-supabase-2: `add_items_to_order`) | ✅ |
+| `POST /orders/{id}/checkout` (thanh toán đơn nháp) | **`rpc('complete_draft_order')`** | ✅ |
 | `PATCH /orders/{id}/cancel` | 🟡 `rpc('refund_order')` hoàn tiền được, **nhưng chưa qua rule engine** `check_approval_requirement` | 🟡 |
 | `POST /orders/sync-batch` | `create_sales_order` đã có `offline_ref` idempotent; thiếu wrapper gọi hàng loạt + trả `failed_orders` | ⬜ |
 | *(hủy món báo bếp)* | **`rpc('cancel_order_item')`** — hoàn kho + audit | ✅ |

@@ -29,7 +29,8 @@ import {
 import { toast } from "@/components/Toaster";
 import { matchesSearch } from "@/utils/text";
 import { bulkRuleLabel, hasBulkRule, quantityDiscounts } from "@/utils/quantityDiscount";
-import { getBranchProfile, vietQrUrl } from "@/utils/rpc";
+import { getBranchProfile, getProductSalesCounts, vietQrUrl } from "@/utils/rpc";
+import { paymentQrDataUrl } from "@/utils/paymentQr";
 import { PAYMENT_METHODS, isInBusinessDay, orderCode, orderItemCount, paymentLabel, pendingKitchenItemCount } from "@/components/pos/helpers";
 import OrderHistoryTab from "@/components/pos/OrderHistoryTab";
 import KitchenTab from "@/components/pos/KitchenTab";
@@ -242,6 +243,15 @@ function POSContent() {
     observer.observe(cartEl);
     return () => observer.disconnect();
   }, [selectedTable, isTakeaway]);
+
+  // Số phần bán 30 ngày gần nhất của từng món → xếp món bán chạy lên đầu.
+  // Lỗi (mất mạng) thì giữ thứ tự cũ, không chặn bán hàng.
+  const { data: salesCounts = {} } = useQuery({
+    queryKey: ["productSalesCounts"],
+    queryFn: () => getProductSalesCounts(30),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
 
   // 1. Fetch products kèm Offline Cache Fallback
   const { data: products } = useQuery({
@@ -943,7 +953,8 @@ function POSContent() {
     );
     const matchesCategory = selectedCategory === "Tất cả" || p.category === selectedCategory;
     return matchesSearchTerm && matchesCategory;
-  });
+  // Bán chạy nhất lên đầu; bằng nhau thì giữ thứ tự gốc (sort ổn định)
+  }).sort((a: any, b: any) => (salesCounts[b.id] || 0) - (salesCounts[a.id] || 0));
   const kitchenOrders = openOrders.filter((order: any) =>
     order.items?.some((item: any) => item.status !== "served")
   );
@@ -1486,6 +1497,10 @@ function POSContent() {
             );
           })()}
 
+          {/* MoMo: mã QR tĩnh của quán (ảnh web/public/momo-qr.png). Mã tĩnh không điền
+              sẵn số tiền, nên hiện số tiền to để khách tự nhập đúng. */}
+          {paymentMethod === "momo" && cart.length > 0 && <MomoQrPanel total={total} payload={branchProfile?.momo_qr_payload || ""} />}
+
           {/* Nút luôn nhìn thấy, kể cả khi phần trên (QR) phải cuộn.
               Mang về: bán đứt, chỉ thanh toán. Tại bàn: lưu / báo bếp / thanh toán. */}
           <div className={`grid ${isTakeaway ? "grid-cols-1" : "grid-cols-3"} gap-2 sticky bottom-0 -mx-1 px-1 pt-2 bg-slate-950`}>
@@ -1685,5 +1700,47 @@ export default function POS() {
     <ShiftGuard>
       <POSContent />
     </ShiftGuard>
+  );
+}
+
+// Mã QR MoMo của quán: mã chủ quán tải lên ở Thông tin quán (lưu dạng nội dung, vẽ lại cho nét).
+// Chưa tải mã thì dùng ảnh dự phòng web/public/momo-qr.png.
+function MomoQrPanel({ total, payload }: { total: number; payload: string }) {
+  const [missing, setMissing] = useState(false);
+  const [generated, setGenerated] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setGenerated(null);
+    if (payload) paymentQrDataUrl(payload).then((url) => { if (alive) setGenerated(url); }).catch(() => {});
+    return () => { alive = false; };
+  }, [payload]);
+  const src = payload ? generated : "/momo-qr.png";
+  return (
+    <div className="p-3.5 bg-slate-900 border border-pink-500/30 rounded-2xl flex flex-col items-center space-y-2">
+      {!payload && missing ? (
+        <p className="text-xs text-center text-slate-400">
+          Chưa có mã QR MoMo. Chủ quán vào <b>Thông tin quán</b> để tải ảnh mã lên.
+        </p>
+      ) : (
+        <>
+          <div className="w-44 h-44 xl:w-52 xl:h-52 bg-white p-1.5 rounded-xl flex items-center justify-center border border-slate-250 overflow-hidden">
+            {src && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={src}
+                alt="Mã QR MoMo của quán"
+                className="w-full h-full object-contain"
+                onError={() => setMissing(true)}
+              />
+            )}
+          </div>
+          <span className="text-[10px] text-pink-400 font-semibold uppercase tracking-wider block">
+            Quét bằng MoMo hoặc app ngân hàng
+          </span>
+          <span className="text-lg font-bold text-slate-100">{total.toLocaleString("vi-VN")}đ</span>
+          <span className="text-[10px] text-slate-500 text-center">Khách nhập đúng số tiền này khi chuyển</span>
+        </>
+      )}
+    </div>
   );
 }

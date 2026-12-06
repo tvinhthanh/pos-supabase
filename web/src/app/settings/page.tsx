@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Landmark, Receipt, Save, Store } from "lucide-react";
+import { Landmark, Loader2, QrCode, Receipt, Save, Store, Trash2, Upload } from "lucide-react";
 
 import api from "@/utils/api";
 import { toast, errorText } from "@/components/Toaster";
@@ -15,6 +15,7 @@ import {
   vietQrUrl,
 } from "@/utils/rpc";
 import { buildReceiptHtml, RECEIPT_CSS, receiptStoreInfo } from "@/components/ReceiptModal";
+import { paymentQrDataUrl, readPaymentQrFromImage } from "@/utils/paymentQr";
 
 const inputClass =
   "w-full rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none";
@@ -64,6 +65,40 @@ export default function SettingsPage() {
     },
     onError: (err) => toast.error(errorText(err, "Lưu thông tin quán thất bại.")),
   });
+
+  // Mã QR MoMo: đọc mã từ ảnh ngay trên máy rồi lưu luôn (không cần bấm Lưu)
+  const [momoQrImage, setMomoQrImage] = useState<string | null>(null);
+  const [readingQr, setReadingQr] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    if (!form.momo_qr_payload) { setMomoQrImage(null); return; }
+    paymentQrDataUrl(form.momo_qr_payload).then((url) => { if (alive) setMomoQrImage(url); }).catch(() => {});
+    return () => { alive = false; };
+  }, [form.momo_qr_payload]);
+
+  const saveMomoQr = useMutation({
+    mutationFn: (payload: string) => updateBranchProfile({ momo_qr_payload: payload }),
+    onSuccess: (_d, payload) => {
+      setForm((f) => ({ ...f, momo_qr_payload: payload }));
+      queryClient.invalidateQueries({ queryKey: ["branchProfile"] });
+      toast.success(payload ? "Đã lưu mã QR MoMo." : "Đã gỡ mã QR MoMo.");
+    },
+    onError: (err) => toast.error(errorText(err, "Lưu mã QR MoMo thất bại.")),
+  });
+
+  const handleMomoQrFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // cho phép chọn lại cùng một ảnh
+    if (!file) return;
+    setReadingQr(true);
+    try {
+      saveMomoQr.mutate(await readPaymentQrFromImage(file));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không đọc được mã QR.");
+    } finally {
+      setReadingQr(false);
+    }
+  };
 
   const set = (k: keyof BranchProfile) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -191,6 +226,46 @@ export default function SettingsPage() {
                 <label className={labelClass} htmlFor="bank_account_name">Tên chủ tài khoản</label>
                 <input id="bank_account_name" className={inputClass} value={form.bank_account_name} onChange={set("bank_account_name")}
                   placeholder="VD: NGUYEN VAN A" maxLength={60} />
+              </div>
+            </div>
+          </section>
+
+          <section className="glass-panel space-y-4 rounded-2xl p-5">
+            <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-400">
+              <QrCode className="h-4 w-4" /> Mã QR MoMo
+            </h2>
+            <p className="text-xs text-slate-500">
+              Tải ảnh mã QR nhận tiền MoMo của quán (chụp tấm bảng hoặc ảnh chụp màn hình app MoMo đều được).
+              Khi khách chọn “Momo”, màn hình thanh toán hiện mã này để quét.
+            </p>
+            <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+              <div className="flex h-44 w-44 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-700 bg-white p-1.5">
+                {momoQrImage ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={momoQrImage} alt="Mã QR MoMo của quán" className="h-full w-full object-contain" />
+                ) : (
+                  <span className="px-3 text-center text-[11px] text-slate-500">Chưa có mã</span>
+                )}
+              </div>
+              <div className="flex flex-col gap-2">
+                <label className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-pink-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-pink-500 ${readingQr || saveMomoQr.isPending ? "pointer-events-none opacity-60" : ""}`}>
+                  {readingQr || saveMomoQr.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                  {readingQr ? "Đang đọc mã…" : saveMomoQr.isPending ? "Đang lưu…" : form.momo_qr_payload ? "Đổi ảnh mã QR" : "Tải ảnh mã QR lên"}
+                  <input type="file" accept="image/*" className="hidden" onChange={handleMomoQrFile} aria-label="Chọn ảnh mã QR MoMo" />
+                </label>
+                {form.momo_qr_payload && (
+                  <button
+                    type="button"
+                    onClick={() => { if (confirm("Gỡ mã QR MoMo của quán?")) saveMomoQr.mutate(""); }}
+                    disabled={saveMomoQr.isPending}
+                    className="flex items-center justify-center gap-2 rounded-xl border border-slate-800 px-4 py-2 text-xs font-semibold text-slate-400 hover:border-rose-500 hover:text-rose-400 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-4 w-4" /> Gỡ mã
+                  </button>
+                )}
+                <p className="max-w-xs text-[11px] text-slate-500">
+                  Hệ thống tự đọc mã trong ảnh và vẽ lại cho nét. Ảnh không phải mã QR thanh toán sẽ bị từ chối.
+                </p>
               </div>
             </div>
           </section>
