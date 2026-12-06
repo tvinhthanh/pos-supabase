@@ -25,6 +25,9 @@ export interface ReceiptData {
   discount_amount: number;
   final_amount: number;
   payment_method: string;
+  /** Tiền mặt: số khách đưa và tiền thối (chỉ có khi thu ngân nhập lúc thanh toán) */
+  cash_received?: number;
+  change_amount?: number;
   items: ReceiptItem[];
 }
 
@@ -166,6 +169,12 @@ export function buildReceiptHtml(order: ReceiptData, store: ReceiptStore) {
       <hr class="rc-hr2" />
       <div class="rc-row rc-total"><span>TỔNG CỘNG</span><span>${money(order.final_amount)}</span></div>
       <hr class="rc-hr2" />
+      ${order.cash_received != null ? `
+      <div class="rc-sum">
+        <div class="rc-row"><span>Tiền khách đưa</span><span>${money(order.cash_received)}</span></div>
+        <div class="rc-row"><span>Tiền thối</span><b>${money(order.change_amount || 0)}</b></div>
+      </div>
+      <hr class="rc-hr" />` : ""}
 
       <div class="rc-center">
         ${store.thanks.map((line) => `<p class="rc-thanks">${escapeHtml(line)}</p>`).join("")}
