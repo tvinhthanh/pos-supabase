@@ -383,6 +383,8 @@ function POSContent() {
       queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
       queryClient.invalidateQueries({ queryKey: ["orders"] });
       queryClient.invalidateQueries({ queryKey: ["currentShift"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboardSales"] });
+      queryClient.invalidateQueries({ queryKey: ["todayPayments"] });
       
       setTimeout(() => setCheckoutSuccess(""), 5000);
     },
@@ -406,6 +408,8 @@ function POSContent() {
       queryClient.invalidateQueries({ queryKey: ["financialReport"] });
       queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
       queryClient.invalidateQueries({ queryKey: ["currentShift"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboardSales"] });
+      queryClient.invalidateQueries({ queryKey: ["todayPayments"] });
       notifyOtherTabs();
       toast.success("Hủy đơn hàng thành công!");
     },
