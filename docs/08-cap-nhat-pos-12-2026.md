@@ -1,7 +1,7 @@
 # 08 — Cập nhật POS 12/2026
 
 Tiếp theo [07](07-cap-nhat-pos-11-2026.md). Các thay đổi trên nhánh
-`claude/custom-quantity-discount-b17405` (PR #6, #8 và PR sửa lỗi CI sau đó) và phần MoMo QR
+`claude/custom-quantity-discount-b17405` (PR #6, #8, #9) và phần MoMo QR
 của PR #7. Tất cả migration dưới đây **đã chạy trên Supabase production** ngày 06/12/2026.
 
 ---
