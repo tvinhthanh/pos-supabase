@@ -10,6 +10,7 @@ Trạng thái trên Supabase production (08/12/2026):
 |---|---|
 | `20261130000100` → `20261207000200` | Đã chạy |
 | `20261207000300_refund_reason_required` | Đã chạy ngày 08/12/2026 (`db push`) |
+| `20261208000100_inventory_fixes` | **Chưa chạy.** Đã thử trên production trong transaction rollback, 16/16 test đạt |
 
 ---
 
@@ -25,6 +26,9 @@ Trạng thái trên Supabase production (08/12/2026):
 | 6 | Hủy đơn không trừ doanh số ca → màn Ca lệch với Tổng quan | Hủy / hoàn tiền **trừ luôn doanh số ca đang mở**. Tổng quan tự tải lại |
 | 7 | Hủy nhầm thì không lấy lại được | Chủ quán / quản lý **khôi phục đơn đã hủy** về Hoàn tất |
 | 8 | Hủy đơn có lý do mặc định "Yêu cầu từ nhân viên" | **Bắt buộc nhập lý do** hủy, hộp thoại ghi rõ đơn nào |
+| 9 | Hủy / hoàn hết đơn đã thanh toán **không trả nguyên liệu** về kho (trái với tài liệu nghiệp vụ) | Hoàn hết → trả đúng lượng đơn đang giữ. Khôi phục → trừ lại, kho không đủ thì chặn |
+| 10 | Trả tiền mặt nhập kho / nợ NCC không gắn ca → đóng ca **báo thiếu tiền** | Phiếu chi tự gắn vào ca đang mở |
+| 11 | Phiếu điều chỉnh: chọn "Hư hỏng" mà nhập số dương thì kho **tăng** | Chỉ nhập số lượng, dấu theo loại (Kiểm dư tăng, còn lại giảm). Có nút **Từ chối** |
 
 ### Quy tắc chốt
 
@@ -76,6 +80,16 @@ Trạng thái trên Supabase production (08/12/2026):
   - đặt đơn về `completed` và cộng lại điểm cho khách.
 - Mọi chỗ cộng tiền hoàn (`refund_order`, `get_financial_report`) **bỏ qua khoản đã đảo**.
 
+**Kho khi hủy / khôi phục đơn**
+
+- Mọi biến động kho của đơn ghi `stock_movements` với `reference_type = 'sales_order'`:
+  `sale` (−), `kitchen_cancelled` (+), `refund` (+ khi hoàn, − khi khôi phục).
+- Đơn chuyển sang `refunded` (hoàn hết) → trả về `−Σ` mọi biến động của đơn, tức đúng lượng đơn đang giữ.
+  Hủy rồi khôi phục rồi hủy lại cũng không trả trùng.
+- Đơn rời `refunded` (khôi phục) → trừ lại `Σ` biến động `refund`. Kho không đủ thì báo
+  "Kho không đủ … để khôi phục đơn" và không khôi phục.
+- Hoàn **một phần** không đổi kho (không biết món nào bị trả). Hoàn nốt phần còn lại thì trả kho cả đơn.
+
 ---
 
 ## 2. Database
@@ -124,6 +138,19 @@ Trạng thái trên Supabase production (08/12/2026):
 
 - `refund_order` từ chối lý do rỗng: "Phải nhập lý do hủy / hoàn tiền đơn." (`22023`).
 
+### 2.7 `20261208000100_inventory_fixes.sql`
+
+- Trigger `sales_orders_sync_stock` (after update of `status`) → `app.sync_order_stock_on_status()`:
+  hoàn / trừ kho theo mục "Kho khi hủy / khôi phục đơn". Dùng trigger để không phải viết lại
+  `refund_order` / `restore_order`. Khóa nguyên liệu theo thứ tự id, giữ nguyên cờ `app.ledger_write` của hàm gọi.
+- Trigger `cashbook_attach_open_shift` (before insert): dòng sổ quỹ `reference_type` `import` / `supplier_debt`
+  chưa có ca thì gắn ca đang mở. `close_shift` chỉ cộng dòng tiền mặt có `shift_id` của ca.
+- Constraint `inventory_adjustments_sign_matches_type`: `(type = 'FOUND') = (quantity_delta > 0)`, `not valid`
+  (phiếu cũ giữ nguyên).
+- Trigger `inventory_import_items_no_duplicate`: một phiếu nhập không được có 2 dòng cùng nguyên liệu
+  (giá vốn bình quân sẽ tính sai).
+- Test: `supabase/tests/inventory_fixes_test.sql` (16 test).
+
 > Bản chạy tay trên Supabase SQL Editor nằm ở `supabase/snippets/` (`20261207_deploy_momo_cancel_restore.sql`,
 > `20261207_deploy_refund_reason_required.sql`). Snippet **không ghi** vào `schema_migrations`.
 > Chạy bằng snippet thì sau đó phải `supabase migration repair --linked --status applied <version>`,
@@ -149,6 +176,7 @@ Trạng thái trên Supabase production (08/12/2026):
 | `components/pos/OrderHistoryTab.tsx`, `utils/rpc.ts` | Nút **Khôi phục** cho đơn đã hủy (và đơn bị sửa tay về completed nhưng còn khoản hoàn) → `restore_order` |
 | `app/pos/page.tsx` (hủy đơn) | Hộp thoại hủy ghi mã đơn, bắt buộc lý do. Hủy / thanh toán xong thì làm mới số liệu Tổng quan |
 | `app/page.tsx` | Tổng quan tải lại khi quay lại cửa sổ |
+| `app/inventory/adjustments/page.tsx` | Chọn loại trước, chỉ nhập số lượng, hiện "kho sẽ tăng / giảm X". Trạng thái tiếng Việt. Nút **Từ chối** (`POST /api/v1/adjustments/:id/reject`) |
 
 ### Chi tiết tự lưu bàn
 
@@ -187,3 +215,6 @@ Trạng thái trên Supabase production (08/12/2026):
 - [ ] Hủy đơn để trống lý do → bị chặn. Hủy xong → doanh số ca và Tổng quan cùng giảm
 - [ ] Khôi phục đơn vừa hủy (tài khoản quản lý) → đơn Hoàn tất, sổ quỹ có dòng thu, doanh số ca tăng lại, điểm khách cộng lại
 - [ ] Nhân viên thường không thấy / không dùng được nút Khôi phục
+- [ ] Món có định lượng: bán → kho giảm. Hủy đơn → kho về như cũ. Khôi phục → kho giảm lại
+- [ ] Nhập kho trả tiền mặt 100k → đóng ca không báo thiếu 100k
+- [ ] Phiếu "Hư hỏng" 5 → duyệt → kho giảm 5. Từ chối → kho không đổi
