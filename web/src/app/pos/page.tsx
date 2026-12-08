@@ -8,7 +8,7 @@ import {
   Search, ShoppingCart, Plus, Minus, Trash2, 
   Ticket, UserPlus, Receipt, CreditCard, Check, AlertCircle,
   Unlock, Printer, Undo2, Clock, BookOpen, User, Tag,
-  Wifi, WifiOff, RefreshCw, LogOut, ChefHat, Send, Gift, X, ShoppingBag, ArrowLeftRight, ClipboardList
+  Wifi, WifiOff, RefreshCw, LogOut, ChefHat, Send, Gift, X, ShoppingBag, ArrowLeftRight, ClipboardList, Banknote
 } from "lucide-react";
 
 import ShiftGuard from "@/components/ShiftGuard";
@@ -218,6 +218,9 @@ function POSContent() {
   const [optionProduct, setOptionProduct] = useState<OptionPickerProduct | null>(null);
   // Dòng giỏ hàng đang chọn lý do tặng
   // qty: số phần tặng (≤ max = số phần của dòng) — tặng 1 trong 3 phần thì tách dòng
+  // Tiền mặt: bấm Thanh toán → hỏi tiền khách đưa, tính tiền thối, in lên hóa đơn
+  const [cashTenderOpen, setCashTenderOpen] = useState(false);
+  const cashGivenRef = useRef<number | null>(null);
   const [compLine, setCompLine] = useState<{ lineId: string; name: string; reason: string; qty: number; max: number } | null>(null);
 
   const { data: currentUser } = useQuery({
@@ -336,6 +339,10 @@ function POSContent() {
       return res.data;
     },
     onSuccess: (data) => {
+      // Tiền thối tính theo số tiền server chốt (final_amount), không theo số trên giỏ
+      const cashGiven = data.status === "completed" ? cashGivenRef.current : null;
+      const cashChange = cashGiven != null ? Math.max(0, cashGiven - Number(data.final_amount || 0)) : null;
+      cashGivenRef.current = null;
       // Giỏ của bàn này đã lên server → bỏ giỏ tạm, báo các tab khác tải lại
       if (currentKey) writeDraft(currentKey, null);
       setAllDrafts(readDrafts());
@@ -352,7 +359,9 @@ function POSContent() {
       setCheckoutSuccess(
         data.merged_into_order
           ? `Bàn vừa có đơn từ máy khác — đã gộp món vào đơn ${data.order_code || `#${data.merged_into_order}`}.`
-          : data.status === "draft" ? "Đã lưu bàn / báo bếp." : "Đơn hàng thanh toán thành công."
+          : data.status === "draft" ? "Đã lưu bàn / báo bếp."
+          : cashChange != null && cashChange > 0 ? `Đơn hàng thanh toán thành công. Thối khách ${cashChange.toLocaleString("vi-VN")}đ.`
+          : "Đơn hàng thanh toán thành công."
       );
       setCheckoutError("");
       
@@ -360,6 +369,7 @@ function POSContent() {
       if (data.status === "completed") {
         setSelectedOrderForReceipt({
         id: data.id,
+        ...(cashChange != null ? { cash_received: cashGiven!, change_amount: cashChange } : {}),
         order_code: data.order_code,
         date: data.date,
         customer_name: data.customer_name,
@@ -390,6 +400,7 @@ function POSContent() {
       setTimeout(() => setCheckoutSuccess(""), 5000);
     },
     onError: (err: any) => {
+      cashGivenRef.current = null;
       setCheckoutError(err.response?.data?.detail || "Thanh toán thất bại!");
       // Có thể máy khác vừa thêm món / thanh toán / hủy đơn bàn này → tải lại cho đúng
       queryClient.invalidateQueries({ queryKey: ["orders"] });
@@ -607,8 +618,12 @@ function POSContent() {
         discount_amount: discount,
         final_amount: total,
         payment_method: paymentLabel(paymentMethod),
+        ...(paymentMethod === "cash" && cashGivenRef.current != null
+          ? { cash_received: cashGivenRef.current, change_amount: Math.max(0, cashGivenRef.current - total) }
+          : {}),
         items: cart.map(toReceiptItem)
       });
+      cashGivenRef.current = null;
       setIsReceiptModalOpen(true);
       setTimeout(() => setCheckoutSuccess(""), 5000);
       return;
@@ -1572,7 +1587,7 @@ Nhập lý do:`);
             )}
             <button
               disabled={cart.length === 0 || createOrderMutation.isPending}
-              onClick={() => handleCheckout(false)}
+              onClick={() => (paymentMethod === "cash" ? setCashTenderOpen(true) : handleCheckout(false))}
               className="bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-850 disabled:text-slate-500 disabled:border disabled:border-slate-800 disabled:shadow-none text-white font-bold py-3.5 rounded-xl shadow-lg shadow-emerald-600/10 hover:shadow-emerald-500/20 transition-all text-xs flex justify-center items-center"
             >
               {createOrderMutation.isPending ? (
@@ -1729,6 +1744,18 @@ Nhập lý do:`);
         </div>
       )}
 
+      {cashTenderOpen && (
+        <CashTenderModal
+          total={total}
+          onClose={() => setCashTenderOpen(false)}
+          onConfirm={(given) => {
+            cashGivenRef.current = given;
+            setCashTenderOpen(false);
+            handleCheckout(false);
+          }}
+        />
+      )}
+
       <ReceiptModal 
         isOpen={isReceiptModalOpen} 
         onClose={() => {
@@ -1792,6 +1819,95 @@ function MomoQrPanel({ total, payload, note }: { total: number; payload: string;
           </span>
         </>
       )}
+    </div>
+  );
+}
+
+// Các mệnh giá khách hay đưa, lớn hơn hoặc bằng tổng tiền: số tròn chục nghìn gần nhất + các tờ chẵn.
+function cashSuggestions(total: number): number[] {
+  if (total <= 0) return [];
+  const out = new Set<number>([total]);
+  for (const step of [10000, 50000, 100000, 200000, 500000]) out.add(Math.ceil(total / step) * step);
+  return [...out].sort((a, b) => a - b).slice(0, 5);
+}
+
+// Bấm Thanh toán bằng tiền mặt: nhập tiền khách đưa, thấy ngay tiền thối. Để trống = khách đưa vừa đủ.
+function CashTenderModal({ total, onClose, onConfirm }: { total: number; onClose: () => void; onConfirm: (given: number) => void }) {
+  const [digits, setDigits] = useState("");
+  const given = digits ? Number(digits) : 0;
+  const effective = digits ? given : total;
+  const short = digits !== "" && given < total;
+  const change = Math.max(0, effective - total);
+  const money = (n: number) => `${n.toLocaleString("vi-VN")}đ`;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/80 backdrop-blur-sm sm:items-center sm:p-4">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!short) onConfirm(effective);
+        }}
+        className="w-full max-w-sm space-y-4 rounded-t-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl sm:rounded-2xl"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="flex items-center gap-2 text-lg font-bold text-slate-100">
+              <Banknote className="h-5 w-5 text-emerald-500" /> Thanh toán tiền mặt
+            </h3>
+            <p className="text-xs text-slate-500">Cần thu <b className="text-slate-200">{money(total)}</b></p>
+          </div>
+          <button type="button" onClick={onClose} className="text-slate-500 hover:text-slate-200" aria-label="Đóng">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div>
+          <label htmlFor="cash-given" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            Tiền khách đưa
+          </label>
+          <input
+            id="cash-given"
+            type="text"
+            inputMode="numeric"
+            autoFocus
+            autoComplete="off"
+            value={digits ? Number(digits).toLocaleString("vi-VN") : ""}
+            onChange={(e) => setDigits(e.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 10))}
+            placeholder={`${total.toLocaleString("vi-VN")} (vừa đủ)`}
+            className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-3 text-right text-2xl font-bold text-slate-100 focus:border-emerald-500 focus:outline-none"
+          />
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          {cashSuggestions(total).map((v) => (
+            <button
+              type="button"
+              key={v}
+              onClick={() => setDigits(String(v))}
+              className={`rounded-lg border px-2 py-2 text-xs font-semibold ${
+                effective === v
+                  ? "border-emerald-500 bg-emerald-500/10 text-emerald-300"
+                  : "border-slate-800 text-slate-300 hover:border-emerald-400"
+              }`}
+            >
+              {v === total ? "Vừa đủ" : money(v)}
+            </button>
+          ))}
+        </div>
+
+        <div className={`flex items-center justify-between rounded-xl border px-4 py-3 ${short ? "border-rose-500/40 bg-rose-500/10" : "border-emerald-500/30 bg-emerald-500/10"}`}>
+          <span className={`text-sm font-semibold ${short ? "text-rose-300" : "text-emerald-300"}`}>{short ? "Còn thiếu" : "Tiền thối"}</span>
+          <span className={`text-2xl font-bold ${short ? "text-rose-300" : "text-emerald-300"}`}>{money(short ? total - given : change)}</span>
+        </div>
+
+        <button
+          type="submit"
+          disabled={short}
+          className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+        >
+          {change > 0 ? `Xác nhận · thối ${money(change)}` : "Xác nhận thanh toán"}
+        </button>
+      </form>
     </div>
   );
 }
