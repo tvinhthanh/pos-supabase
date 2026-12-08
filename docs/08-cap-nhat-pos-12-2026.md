@@ -4,12 +4,12 @@ Tiếp theo [07](07-cap-nhat-pos-11-2026.md). Các thay đổi trên nhánh
 `claude/custom-quantity-discount-b17405` (PR #6, #8, #9, #12), phần MoMo QR của PR #7,
 và các thay đổi hủy / khôi phục đơn ngày 07/12.
 
-Trạng thái trên Supabase production (kiểm ngày 08/12/2026):
+Trạng thái trên Supabase production (08/12/2026):
 
 | Migration | Production |
 |---|---|
 | `20261130000100` → `20261207000200` | Đã chạy |
-| `20261207000300_refund_reason_required` | **Chưa chạy.** DB chưa chặn lý do hủy rỗng, chỉ giao diện chặn |
+| `20261207000300_refund_reason_required` | Đã chạy ngày 08/12/2026 (`db push`) |
 
 ---
 
@@ -68,7 +68,7 @@ Trạng thái trên Supabase production (kiểm ngày 08/12/2026):
 
 **Hủy và khôi phục đơn**
 
-- Hủy (hoàn tiền) phải có **lý do không rỗng**. Giao diện đã chặn. DB sẽ chặn sau khi chạy `20261207000300`.
+- Hủy (hoàn tiền) phải có **lý do không rỗng**. Cả giao diện và DB (`refund_order`) đều chặn.
 - Doanh số ca (`shifts.total_sales`, `total_orders`) được **dựng lại từ các đơn của ca** sau mỗi lần hủy hoặc khôi phục, nên cũng tự sửa số lệch từ trước. Ca đã chốt giữ nguyên số lúc chốt.
 - Khôi phục: chỉ **owner / manager**, chỉ đơn đã hủy / đã hoàn, phải nhập lý do. `refunds` và sổ quỹ chỉ được ghi thêm, nên khôi phục **không xóa** khoản hoàn mà:
   - ghi một dòng `refund_reversals` (append-only) đánh dấu khoản hoàn đã bị đảo;
@@ -120,7 +120,7 @@ Trạng thái trên Supabase production (kiểm ngày 08/12/2026):
 - RPC `public.restore_order(p_branch_id, p_order_id, p_reason)`: `assert_role(owner, manager, superadmin)`, `assert_service('pos_fb')`.
 - Viết lại `refund_order` và `get_financial_report` để bỏ qua khoản hoàn đã đảo.
 
-### 2.6 `20261207000300_refund_reason_required.sql` (chưa chạy trên production)
+### 2.6 `20261207000300_refund_reason_required.sql`
 
 - `refund_order` từ chối lý do rỗng: "Phải nhập lý do hủy / hoàn tiền đơn." (`22023`).
 
