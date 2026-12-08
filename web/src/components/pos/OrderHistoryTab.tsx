@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Clock, Printer, Undo2 } from "lucide-react";
+import { Clock, Printer, RotateCcw, Undo2 } from "lucide-react";
 
 import { orderCode, paymentLabel } from "@/components/pos/helpers";
 
@@ -11,10 +11,12 @@ interface Props {
   isStaff: boolean;
   onViewReceipt: (order: any) => void;
   onCancelOrder: (orderId: number) => void;
+  /** Khôi phục đơn đã hủy / đã hoàn tiền (chỉ chủ quán, quản lý) */
+  onRestoreOrder: (orderId: number) => void;
 }
 
 /** Tab "Đơn hàng gần đây" của trang POS. */
-export default function OrderHistoryTab({ orders, isStaff, onViewReceipt, onCancelOrder }: Props) {
+export default function OrderHistoryTab({ orders, isStaff, onViewReceipt, onCancelOrder, onRestoreOrder }: Props) {
   return (
     <div className="flex-1 overflow-hidden flex flex-col bg-slate-900/20 border border-slate-850 rounded-2xl p-4 md:p-6">
       <h3 className="text-sm font-bold text-slate-200 mb-4 flex items-center">
@@ -70,7 +72,17 @@ export default function OrderHistoryTab({ orders, isStaff, onViewReceipt, onCanc
                         >
                           <Printer className="w-3.5 h-3.5" />
                         </button>
-                        {ord.status === "completed" && (
+                        {(ord.status === "refunded" || ord.status === "partially_refunded" || ord.has_refund) && (
+                          <button
+                            onClick={() => onRestoreOrder(ord.id)}
+                            title="Khôi phục đơn đã hủy"
+                            aria-label={`Khôi phục đơn ${orderCode(ord)}`}
+                            className="p-1.5 bg-emerald-500/10 hover:bg-emerald-500 hover:text-white rounded-lg text-emerald-600 dark:text-emerald-400 transition-colors"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {ord.status === "completed" && !ord.has_refund && (
                           <button
                             onClick={() => onCancelOrder(ord.id)}
                             title="Hủy đơn hàng"

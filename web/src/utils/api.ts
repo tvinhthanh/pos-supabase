@@ -583,7 +583,7 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     const status = query.get("status");
     let request = supabase
       .from("sales_orders")
-      .select(`*, ${ORDER_ITEMS_SELECT}`)
+      .select(`*, payments(refunded_amount), ${ORDER_ITEMS_SELECT}`)
       .eq("branch_id", branchId);
     if (status) request = request.eq("status", status);
     const shiftId = query.get("shift_id");
@@ -600,6 +600,8 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
       ...order,
       customer_name: normalizeVietnameseText(order.customer_name),
       payment_method: normalizeVietnameseText(order.payment_method),
+      // Còn khoản đang hoàn tiền (kể cả đơn bị sửa tay về "completed") → cho khôi phục
+      has_refund: (order.payments || []).some((p: any) => Number(p.refunded_amount || 0) > 0),
       items: (order.sales_order_items || []).map(mapOrderItem),
     })));
   }
@@ -1271,7 +1273,7 @@ async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<
     const { data: order } = await getSupabase().from("sales_orders").select("final_amount").eq("id", orderId).single();
     const { data, error } = await getSupabase().rpc("refund_order", {
       p_branch_id: branchId,
-      p_payload: { order_id: orderId, payment_id: null, amount: order?.final_amount || 0, reason: payload?.reason || "Cancel order" },
+      p_payload: { order_id: orderId, payment_id: null, amount: order?.final_amount || 0, reason: String(payload?.reason || "").trim() },
     });
     if (error) toApiError(error);
     return asResponse(data);

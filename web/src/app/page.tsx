@@ -49,7 +49,9 @@ export default function Dashboard() {
       const res = await api.get(`/api/v1/reports/financial?start_date=${monthStart}&end_date=${monthEnd}`);
       return res.data;
     },
-    enabled: isEnabled
+    enabled: isEnabled,
+    // Quay lại tab (vừa bán / hủy đơn ở máy khác) → tải lại số liệu
+    refetchOnWindowFocus: true,
   });
 
   // 2. Fetch số dư sổ quỹ
@@ -59,7 +61,9 @@ export default function Dashboard() {
       const res = await api.get("/api/v1/cashbook/balance");
       return res.data;
     },
-    enabled: isEnabled
+    enabled: isEnabled,
+    // Quay lại tab (vừa bán / hủy đơn ở máy khác) → tải lại số liệu
+    refetchOnWindowFocus: true,
   });
 
   // 3. Fetch nguyên liệu để cảnh báo kho
@@ -69,7 +73,9 @@ export default function Dashboard() {
       const res = await api.get("/api/v1/inventory/ingredients");
       return res.data;
     },
-    enabled: isEnabled
+    enabled: isEnabled,
+    // Quay lại tab (vừa bán / hủy đơn ở máy khác) → tải lại số liệu
+    refetchOnWindowFocus: true,
   });
 
   // 4. Doanh thu 7 ngày + món bán chạy: tính ở DB (get_sales_breakdown) trên
@@ -83,7 +89,9 @@ export default function Dashboard() {
       new Date(`${weekStartKey}T00:00:00`).toISOString(),
       new Date(`${toDateInput(now)}T23:59:59.999`).toISOString(),
     ),
-    enabled: isEnabled
+    enabled: isEnabled,
+    // Quay lại tab (vừa bán / hủy đơn ở máy khác) → tải lại số liệu
+    refetchOnWindowFocus: true,
   });
 
   // Tiền thu hôm nay theo hình thức (tiền mặt, MoMo, chuyển khoản...).
@@ -94,6 +102,7 @@ export default function Dashboard() {
     queryFn: () => getPaymentBreakdown(today.from.toISOString(), today.to.toISOString()),
     enabled: isEnabled,
     refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   });
   const todayTotal = todayPayments.reduce((sum, p) => sum + p.amount, 0);
   const todayOf = (method: string) => todayPayments.find((p) => p.method === method)?.amount || 0;

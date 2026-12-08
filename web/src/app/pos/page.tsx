@@ -29,7 +29,7 @@ import {
 import { toast } from "@/components/Toaster";
 import { matchesSearch } from "@/utils/text";
 import { bulkRuleLabel, hasBulkRule, quantityDiscounts } from "@/utils/quantityDiscount";
-import { getBranchProfile, getProductSalesCounts, vietQrUrl } from "@/utils/rpc";
+import { getBranchProfile, getProductSalesCounts, restoreOrder, vietQrUrl } from "@/utils/rpc";
 import { paymentQrDataUrl, supportsAmount, withAmount } from "@/utils/paymentQr";
 import { PAYMENT_METHODS, isInBusinessDay, orderCode, orderItemCount, paymentLabel, pendingKitchenItemCount } from "@/components/pos/helpers";
 import OrderHistoryTab from "@/components/pos/OrderHistoryTab";
@@ -394,6 +394,8 @@ function POSContent() {
       queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
       queryClient.invalidateQueries({ queryKey: ["orders"] });
       queryClient.invalidateQueries({ queryKey: ["currentShift"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboardSales"] });
+      queryClient.invalidateQueries({ queryKey: ["todayPayments"] });
       
       setTimeout(() => setCheckoutSuccess(""), 5000);
     },
@@ -418,11 +420,31 @@ function POSContent() {
       queryClient.invalidateQueries({ queryKey: ["financialReport"] });
       queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
       queryClient.invalidateQueries({ queryKey: ["currentShift"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboardSales"] });
+      queryClient.invalidateQueries({ queryKey: ["todayPayments"] });
       notifyOtherTabs();
       toast.success("Hủy đơn hàng thành công!");
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.detail || "Hủy đơn thất bại. Yêu cầu quyền Chủ cửa hàng!");
+    }
+  });
+
+  // 6b. Khôi phục đơn đã hủy (chủ quán / quản lý) — trả tiền về két, cộng lại doanh số ca
+  const restoreOrderMutation = useMutation({
+    mutationFn: ({ orderId, reason }: { orderId: number; reason: string }) => restoreOrder(orderId, reason),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+      queryClient.invalidateQueries({ queryKey: ["financialReport"] });
+      queryClient.invalidateQueries({ queryKey: ["cashbookBalance"] });
+      queryClient.invalidateQueries({ queryKey: ["currentShift"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboardSales"] });
+      queryClient.invalidateQueries({ queryKey: ["todayPayments"] });
+      notifyOtherTabs();
+      toast.success(`Đã khôi phục đơn (${Number(data?.restored_amount || 0).toLocaleString("vi-VN")}đ)`);
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.detail || "Khôi phục đơn thất bại.");
     }
   });
 
@@ -658,9 +680,27 @@ function POSContent() {
   };
 
   const handleCancelOrder = (orderId: number) => {
-    const reason = prompt("Nhập lý do hủy đơn hàng này:");
-    if (reason === null) return; // Cancelled prompt
-    cancelOrderMutation.mutate({ orderId, reason: reason || "Yêu cầu từ nhân viên" });
+    const code = orderCode(visibleOrderHistory.find((o: any) => o.id === orderId) || { id: orderId });
+    const reason = prompt(`Hủy đơn ${code}? Tiền sẽ được hoàn và trừ khỏi doanh số.
+Nhập lý do hủy (bắt buộc):`);
+    if (reason === null) return; // Bấm Hủy trên hộp thoại
+    if (!reason.trim()) {
+      toast.error("Phải nhập lý do mới hủy được đơn.");
+      return;
+    }
+    cancelOrderMutation.mutate({ orderId, reason: reason.trim() });
+  };
+
+  const handleRestoreOrder = (orderId: number) => {
+    const code = orderCode(visibleOrderHistory.find((o: any) => o.id === orderId) || { id: orderId });
+    const reason = prompt(`Khôi phục đơn ${code} về "Hoàn tất"? Tiền sẽ được tính lại vào két và doanh số.
+Nhập lý do:`);
+    if (reason === null) return;
+    if (!reason.trim()) {
+      toast.error("Cần nhập lý do khôi phục đơn.");
+      return;
+    }
+    restoreOrderMutation.mutate({ orderId, reason: reason.trim() });
   };
 
   const handleViewReceipt = (order: any) => {
@@ -1271,6 +1311,7 @@ function POSContent() {
             isStaff={isStaff}
             onViewReceipt={handleViewReceipt}
             onCancelOrder={handleCancelOrder}
+            onRestoreOrder={handleRestoreOrder}
           />
         ) : (
           <KitchenTab
