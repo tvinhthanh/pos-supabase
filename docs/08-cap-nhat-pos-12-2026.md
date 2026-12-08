@@ -1,8 +1,15 @@
 # 08 — Cập nhật POS 12/2026
 
 Tiếp theo [07](07-cap-nhat-pos-11-2026.md). Các thay đổi trên nhánh
-`claude/custom-quantity-discount-b17405` (PR #6, #8, #9) và phần MoMo QR
-của PR #7. Tất cả migration dưới đây **đã chạy trên Supabase production** ngày 06/12/2026.
+`claude/custom-quantity-discount-b17405` (PR #6, #8, #9, #12), phần MoMo QR của PR #7,
+và các thay đổi hủy / khôi phục đơn ngày 07/12.
+
+Trạng thái trên Supabase production (kiểm ngày 08/12/2026):
+
+| Migration | Production |
+|---|---|
+| `20261130000100` → `20261207000200` | Đã chạy |
+| `20261207000300_refund_reason_required` | **Chưa chạy.** DB chưa chặn lý do hủy rỗng, chỉ giao diện chặn |
 
 ---
 
@@ -14,6 +21,10 @@ của PR #7. Tất cả migration dưới đây **đã chạy trên Supabase pro
 | 2 | Món chọn cho bàn chỉ nằm trên máy đó đến khi bấm Lưu bàn → máy khác không thấy đơn | **Tự lưu bàn khi rời**: đổi sang bàn khác, rời màn POS hoặc có mạng lại thì món của bàn tự lưu thành đơn nháp |
 | 3 | Đơn hiển thị bằng id (`#64`): không biết của ngày nào, khó đối chiếu | **Mã đơn theo ngày** `DDMMYY-STT`, ví dụ `061226-001` |
 | 4 | Thanh toán MoMo dùng ảnh QR cố định | Chủ quán **tải ảnh mã QR MoMo** ở Thông tin quán. Mã VietQR thì **điền sẵn số tiền + mã đơn** khi thanh toán |
+| 5 | Thu tiền mặt phải tự nhẩm tiền thối | Bấm Thanh toán (tiền mặt) → **nhập tiền khách đưa**, thấy ngay **tiền thối**. Hóa đơn in cả hai |
+| 6 | Hủy đơn không trừ doanh số ca → màn Ca lệch với Tổng quan | Hủy / hoàn tiền **trừ luôn doanh số ca đang mở**. Tổng quan tự tải lại |
+| 7 | Hủy nhầm thì không lấy lại được | Chủ quán / quản lý **khôi phục đơn đã hủy** về Hoàn tất |
+| 8 | Hủy đơn có lý do mặc định "Yêu cầu từ nhân viên" | **Bắt buộc nhập lý do** hủy, hộp thoại ghi rõ đơn nào |
 
 ### Quy tắc chốt
 
@@ -47,6 +58,24 @@ của PR #7. Tất cả migration dưới đây **đã chạy trên Supabase pro
 - Chỉ áp cho mã **VietQR** (NAPAS, AID `A000000727`). Mã MoMo "nhận tiền từ ngân hàng" thường là loại này.
 - Mã loại khác (mã ví riêng) giữ nguyên. Khách tự nhập số tiền như cũ, màn hình ghi rõ.
 
+**Tiền khách đưa / tiền thối**
+
+- Chỉ hiện khi hình thức là **Tiền mặt**. Chuyển khoản và MoMo thanh toán thẳng như cũ.
+- Có nút chọn nhanh: "Vừa đủ", tổng làm tròn lên bội số 10k / 50k / 100k / 200k / 500k (tối đa 5 nút). Để trống ô nghĩa là khách đưa vừa đủ.
+- Đưa thiếu thì hiện "Còn thiếu X" màu đỏ và **không cho xác nhận**.
+- Tiền thối tính lại theo `final_amount` server trả về, không theo số trên giỏ. Tiền thối hiện trong thông báo và in trên hóa đơn.
+- **Không lưu vào DB.** Tiền khách đưa chỉ in trên hóa đơn. Sổ quỹ và `payments` vẫn ghi đúng số tiền của đơn.
+
+**Hủy và khôi phục đơn**
+
+- Hủy (hoàn tiền) phải có **lý do không rỗng**. Giao diện đã chặn. DB sẽ chặn sau khi chạy `20261207000300`.
+- Doanh số ca (`shifts.total_sales`, `total_orders`) được **dựng lại từ các đơn của ca** sau mỗi lần hủy hoặc khôi phục, nên cũng tự sửa số lệch từ trước. Ca đã chốt giữ nguyên số lúc chốt.
+- Khôi phục: chỉ **owner / manager**, chỉ đơn đã hủy / đã hoàn, phải nhập lý do. `refunds` và sổ quỹ chỉ được ghi thêm, nên khôi phục **không xóa** khoản hoàn mà:
+  - ghi một dòng `refund_reversals` (append-only) đánh dấu khoản hoàn đã bị đảo;
+  - trả tiền lại vào `payments` và ghi sổ quỹ một khoản **thu** (`order_restore`);
+  - đặt đơn về `completed` và cộng lại điểm cho khách.
+- Mọi chỗ cộng tiền hoàn (`refund_order`, `get_financial_report`) **bỏ qua khoản đã đảo**.
+
 ---
 
 ## 2. Database
@@ -79,6 +108,27 @@ của PR #7. Tất cả migration dưới đây **đã chạy trên Supabase pro
 > `db push --include-all` để chạy `branch_momo_qr` (trước đó chưa chạy).
 > Trước khi đặt tên migration mới, chạy `ls supabase/migrations | tail` trên **main mới nhất**.
 
+### 2.4 `20261207000100_refund_updates_shift_totals.sql`
+
+- `refund_order` trừ số tiền hoàn khỏi `total_sales` của ca đang mở, và trừ 1 đơn khỏi `total_orders` khi hoàn hết.
+
+### 2.5 `20261207000200_restore_cancelled_order.sql`
+
+- Bảng `public.refund_reversals(refund_id unique, order_id, reason, created_by_id, …)`: RLS chỉ cho đọc theo chi nhánh, trigger append-only.
+- `app.order_active_refunds(order_id)`: tổng hoàn còn hiệu lực (bỏ khoản đã đảo).
+- `app.recalc_shift_totals(shift_id)`: dựng lại doanh số ca từ đơn còn hiệu lực trừ phần đang hoàn. `refund_order` và `restore_order` đều gọi hàm này.
+- RPC `public.restore_order(p_branch_id, p_order_id, p_reason)`: `assert_role(owner, manager, superadmin)`, `assert_service('pos_fb')`.
+- Viết lại `refund_order` và `get_financial_report` để bỏ qua khoản hoàn đã đảo.
+
+### 2.6 `20261207000300_refund_reason_required.sql` (chưa chạy trên production)
+
+- `refund_order` từ chối lý do rỗng: "Phải nhập lý do hủy / hoàn tiền đơn." (`22023`).
+
+> Bản chạy tay trên Supabase SQL Editor nằm ở `supabase/snippets/` (`20261207_deploy_momo_cancel_restore.sql`,
+> `20261207_deploy_refund_reason_required.sql`). Snippet **không ghi** vào `schema_migrations`.
+> Chạy bằng snippet thì sau đó phải `supabase migration repair --linked --status applied <version>`,
+> nếu không lần `db push` sau sẽ chạy lại migration đó.
+
 ---
 
 ## 3. Frontend (`web/src`)
@@ -94,6 +144,11 @@ của PR #7. Tất cả migration dưới đây **đã chạy trên Supabase pro
 | `utils/api.ts` | Tạo đơn / chốt draft trả thêm `order_code` (`orderCodeOf`) để hóa đơn in ngay có mã |
 | `utils/paymentQr.ts` | Đọc mã QR từ ảnh (`jsqr`), kiểm checksum, vẽ lại (`qrcode`). `supportsAmount` và `withAmount(payload, amount, note)`: đổi `01=11` → `12`, thêm `54` = số tiền, `62/08` = nội dung (bỏ dấu, ≤ 25 ký tự), tính lại CRC |
 | `app/settings/page.tsx` | Tải ảnh mã QR MoMo lên (PR #7) |
+| `app/pos/page.tsx` → `CashTenderModal`, `cashSuggestions` | Popup tiền mặt. Số khách đưa giữ trong `cashGivenRef` đến khi `createOrderMutation` thành công (cả đơn offline). Lỗi thì xóa |
+| `components/ReceiptModal.tsx` | `cash_received`, `change_amount` (tùy chọn) → dòng "Tiền khách đưa" / "Tiền thối" dưới Tổng cộng |
+| `components/pos/OrderHistoryTab.tsx`, `utils/rpc.ts` | Nút **Khôi phục** cho đơn đã hủy (và đơn bị sửa tay về completed nhưng còn khoản hoàn) → `restore_order` |
+| `app/pos/page.tsx` (hủy đơn) | Hộp thoại hủy ghi mã đơn, bắt buộc lý do. Hủy / thanh toán xong thì làm mới số liệu Tổng quan |
+| `app/page.tsx` | Tổng quan tải lại khi quay lại cửa sổ |
 
 ### Chi tiết tự lưu bàn
 
@@ -127,3 +182,8 @@ của PR #7. Tất cả migration dưới đây **đã chạy trên Supabase pro
 - [ ] Hóa đơn in, tab Đang mở, Bếp, Lịch sử, Đóng ca đều hiện mã mới
 - [ ] Tải mã QR MoMo (VietQR) → thanh toán MoMo, quét bằng app ngân hàng / MoMo → đã điền đúng số tiền
 - [ ] Mã QR không phải VietQR → hiện mã gốc, kèm dòng "Khách nhập đúng số tiền này khi chuyển"
+- [ ] Đơn 135k, tiền mặt, khách đưa 200k → thối 65k. Hóa đơn in "Tiền khách đưa 200.000đ / Tiền thối 65.000đ"
+- [ ] Khách đưa 100k cho đơn 135k → báo còn thiếu 35k, không xác nhận được. Để trống → thanh toán vừa đủ
+- [ ] Hủy đơn để trống lý do → bị chặn. Hủy xong → doanh số ca và Tổng quan cùng giảm
+- [ ] Khôi phục đơn vừa hủy (tài khoản quản lý) → đơn Hoàn tất, sổ quỹ có dòng thu, doanh số ca tăng lại, điểm khách cộng lại
+- [ ] Nhân viên thường không thấy / không dùng được nút Khôi phục

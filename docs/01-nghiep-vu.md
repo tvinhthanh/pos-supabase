@@ -121,6 +121,8 @@ final    = total_amount - discount
 - Đơn `completed`: `Σ payments.amount` **phải bằng** `final` — lệch là chặn.
 - Đơn `draft`: **không được** có payment.
 - Cho phép **gộp nhiều hình thức** trong 1 đơn (50k tiền mặt + 100k chuyển khoản).
+- Tiền mặt (12/2026): POS hỏi **tiền khách đưa** và tính **tiền thối** = đưa − `final`. Đưa thiếu thì
+  không cho chốt. Hai số này chỉ in trên hóa đơn, không lưu DB. `payments.amount` vẫn bằng `final`.
 
 ### 4.5 Treo đơn & báo bếp
 
@@ -166,6 +168,12 @@ KOT báo bếp · Tạm tính (pre-receipt) · Hóa đơn thanh toán · Phiếu
    (không tính lại theo công thức hiện tại — công thức có thể đã đổi). → `status='refunded'`.
    Hoàn một phần → `status='partially_refunded'`, **không** hoàn kho.
 6. Trừ ngược điểm + `total_spent` của khách; trừ `shift.total_sales`.
+7. Lý do hủy / hoàn **bắt buộc**, không rỗng (12/2026).
+
+**Khôi phục đơn đã hủy** (12/2026, RPC `restore_order`, owner / manager, bắt buộc lý do):
+không xóa khoản hoàn (sổ cái append-only), mà ghi `refund_reversals` để đảo khoản hoàn, ghi sổ quỹ
+khoản **thu**, trả đơn về `completed`, cộng lại điểm. Doanh số ca được dựng lại từ các đơn
+(`app.recalc_shift_totals`). Chi tiết ở [08](08-cap-nhat-pos-12-2026.md).
 
 ---
 
