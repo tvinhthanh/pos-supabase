@@ -4,13 +4,13 @@ Tiếp theo [07](07-cap-nhat-pos-11-2026.md). Các thay đổi trên nhánh
 `claude/custom-quantity-discount-b17405` (PR #6, #8, #9, #12), phần MoMo QR của PR #7,
 và các thay đổi hủy / khôi phục đơn ngày 07/12.
 
-Trạng thái trên Supabase production (08/12/2026):
+Trạng thái trên Supabase production (10/12/2026):
 
 | Migration | Production |
 |---|---|
 | `20261130000100` → `20261207000200` | Đã chạy |
 | `20261207000300_refund_reason_required` | Đã chạy ngày 08/12/2026 (`db push`) |
-| `20261208000100_inventory_fixes` | **Chưa chạy.** Đã thử trên production trong transaction rollback, 16/16 test đạt |
+| `20261208000100_inventory_fixes` | Đã chạy ngày 10/12/2026 (`db push`). Trước đó thử trong transaction rollback, 16/16 test đạt |
 
 ---
 
