@@ -4,7 +4,8 @@ import React, { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import api from "@/utils/api";
-import { getSalesSummary } from "@/utils/rpc";
+import { getPaymentBreakdown, getSalesSummary } from "@/utils/rpc";
+import { businessDayRange, paymentLabel } from "@/components/pos/helpers";
 import { 
   TrendingUp, TrendingDown, DollarSign, Package, 
   AlertTriangle, CheckCircle2, ChevronRight, Award
@@ -48,7 +49,9 @@ export default function Dashboard() {
       const res = await api.get(`/api/v1/reports/financial?start_date=${monthStart}&end_date=${monthEnd}`);
       return res.data;
     },
-    enabled: isEnabled
+    enabled: isEnabled,
+    // Quay lại tab (vừa bán / hủy đơn ở máy khác) → tải lại số liệu
+    refetchOnWindowFocus: true,
   });
 
   // 2. Fetch số dư sổ quỹ
@@ -58,7 +61,9 @@ export default function Dashboard() {
       const res = await api.get("/api/v1/cashbook/balance");
       return res.data;
     },
-    enabled: isEnabled
+    enabled: isEnabled,
+    // Quay lại tab (vừa bán / hủy đơn ở máy khác) → tải lại số liệu
+    refetchOnWindowFocus: true,
   });
 
   // 3. Fetch nguyên liệu để cảnh báo kho
@@ -68,7 +73,9 @@ export default function Dashboard() {
       const res = await api.get("/api/v1/inventory/ingredients");
       return res.data;
     },
-    enabled: isEnabled
+    enabled: isEnabled,
+    // Quay lại tab (vừa bán / hủy đơn ở máy khác) → tải lại số liệu
+    refetchOnWindowFocus: true,
   });
 
   // 4. Doanh thu 7 ngày + món bán chạy: tính ở DB (get_sales_breakdown) trên
@@ -82,8 +89,24 @@ export default function Dashboard() {
       new Date(`${weekStartKey}T00:00:00`).toISOString(),
       new Date(`${toDateInput(now)}T23:59:59.999`).toISOString(),
     ),
-    enabled: isEnabled
+    enabled: isEnabled,
+    // Quay lại tab (vừa bán / hủy đơn ở máy khác) → tải lại số liệu
+    refetchOnWindowFocus: true,
   });
+
+  // Tiền thu hôm nay theo hình thức (tiền mặt, MoMo, chuyển khoản...).
+  // "Hôm nay" = ngày bán hàng (6h sáng → 6h sáng hôm sau), giống màn POS.
+  const today = businessDayRange(now);
+  const { data: todayPayments = [] } = useQuery({
+    queryKey: ["todayPayments", today.from.toISOString()],
+    queryFn: () => getPaymentBreakdown(today.from.toISOString(), today.to.toISOString()),
+    enabled: isEnabled,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+  });
+  const todayTotal = todayPayments.reduce((sum, p) => sum + p.amount, 0);
+  const todayOf = (method: string) => todayPayments.find((p) => p.method === method)?.amount || 0;
+  const otherToday = todayPayments.filter((p) => p.method !== "cash" && p.method !== "momo");
 
   if (checkingRole) {
     return (
@@ -127,6 +150,30 @@ export default function Dashboard() {
                 <span className="text-sm text-indigo-400 font-bold block mt-0.5">
                   {new Date().toLocaleDateString("vi-VN", { dateStyle: "full" })}
                 </span>
+              </div>
+            </div>
+
+            {/* Thu hôm nay theo hình thức thanh toán */}
+            <div className="glass-card p-5 rounded-2xl">
+              <div className="flex items-baseline justify-between gap-3 mb-4">
+                <span className="text-slate-400 text-xs font-semibold uppercase tracking-wider">Thu hôm nay theo hình thức</span>
+                <span className="text-sm font-bold text-slate-100">Tổng: {money(todayTotal)}đ</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3">
+                  <span className="text-[11px] font-semibold text-emerald-400 block">Tiền mặt</span>
+                  <span className="text-xl font-bold text-slate-100 block mt-1">{money(todayOf("cash"))}đ</span>
+                </div>
+                <div className="rounded-xl border border-pink-500/20 bg-pink-500/5 p-3">
+                  <span className="text-[11px] font-semibold text-pink-400 block">MoMo</span>
+                  <span className="text-xl font-bold text-slate-100 block mt-1">{money(todayOf("momo"))}đ</span>
+                </div>
+                {otherToday.map((p) => (
+                  <div key={p.method} className="rounded-xl border border-slate-800 p-3">
+                    <span className="text-[11px] font-semibold text-slate-400 block">{paymentLabel(p.method)}</span>
+                    <span className="text-xl font-bold text-slate-100 block mt-1">{money(p.amount)}đ</span>
+                  </div>
+                ))}
               </div>
             </div>
 

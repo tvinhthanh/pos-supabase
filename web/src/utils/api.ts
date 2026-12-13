@@ -140,6 +140,14 @@ function unsupportedFeature(feature: string): never {
 
 const ORDER_ITEMS_SELECT = "sales_order_items(*, products(name, price), sales_order_item_options(*))";
 
+/** Mã đơn theo ngày (DDMMYY-STT) do DB cấp; DB chưa có cột → undefined, màn hình về #id. */
+async function orderCodeOf(orderId: unknown): Promise<string | undefined> {
+  if (!orderId) return undefined;
+  const { data, error } = await supabase.from("sales_orders").select("order_code").eq("id", Number(orderId)).maybeSingle();
+  if (error) return undefined;
+  return (data as any)?.order_code || undefined;
+}
+
 function mapOrderItem(item: any) {
   const { sales_order_item_options, ...rest } = item;
   return {
@@ -580,7 +588,7 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
     const status = query.get("status");
     let request = supabase
       .from("sales_orders")
-      .select(`*, ${ORDER_ITEMS_SELECT}`)
+      .select(`*, payments(refunded_amount), ${ORDER_ITEMS_SELECT}`)
       .eq("branch_id", branchId);
     if (status) request = request.eq("status", status);
     const shiftId = query.get("shift_id");
@@ -597,6 +605,8 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
       ...order,
       customer_name: normalizeVietnameseText(order.customer_name),
       payment_method: normalizeVietnameseText(order.payment_method),
+      // Còn khoản đang hoàn tiền (kể cả đơn bị sửa tay về "completed") → cho khôi phục
+      has_refund: (order.payments || []).some((p: any) => Number(p.refunded_amount || 0) > 0),
       items: (order.sales_order_items || []).map(mapOrderItem),
     })));
   }
@@ -909,6 +919,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
     return asResponse({
       ...data,
       id: data?.order_id,
+      order_code: await orderCodeOf(data?.order_id),
       date: new Date().toISOString(),
       customer_name: normalizeVietnameseText(payload?.customer_name || "Khách vãng lai"),
       payment_method: method,
@@ -936,6 +947,7 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
     return asResponse({
       ...data,
       id: data?.order_id,
+      order_code: await orderCodeOf(data?.order_id),
       date: new Date().toISOString(),
       customer_name: normalizeVietnameseText(payload?.customer_name || "Khách vãng lai"),
       payment_method: payload?.payment_method || payload?.payments?.[0]?.method || "cash",
@@ -1266,7 +1278,7 @@ async function patch(path: string, payload?: any, _config?: ApiConfig): Promise<
     const { data: order } = await getSupabase().from("sales_orders").select("final_amount").eq("id", orderId).single();
     const { data, error } = await getSupabase().rpc("refund_order", {
       p_branch_id: branchId,
-      p_payload: { order_id: orderId, payment_id: null, amount: order?.final_amount || 0, reason: payload?.reason || "Cancel order" },
+      p_payload: { order_id: orderId, payment_id: null, amount: order?.final_amount || 0, reason: String(payload?.reason || "").trim() },
     });
     if (error) toApiError(error);
     return asResponse(data);

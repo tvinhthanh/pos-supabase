@@ -2,12 +2,13 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Check, ChevronDown, Edit, ImagePlus, Layers, Loader2, Plus, Save, Tag, Trash2, UtensilsCrossed, X } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, Edit, ImagePlus, Layers, Loader2, Percent, Plus, Save, Tag, Trash2, UtensilsCrossed, X } from "lucide-react";
 
 import api from "@/utils/api";
 import { toast } from "@/components/Toaster";
 import { changeProductPrice, listPriceRequests, resolvePriceRequest } from "@/utils/rpc";
 import { groupRuleLabel } from "@/utils/productOptions";
+import { bulkRuleLabel, hasBulkRule } from "@/utils/quantityDiscount";
 import { PRODUCT_IMAGE_TYPES, removeProductImage, uploadProductImage, validateProductImage } from "@/utils/productImage";
 
 // ---------------------------------------------------------------------------
@@ -110,9 +111,14 @@ export default function MenuOptionsPage() {
   const [openRecipeKey, setOpenRecipeKey] = useState<string | null>(null);
   const [priceEdit, setPriceEdit] = useState<{ id: number; name: string; oldPrice: number; price: number; reason: string } | null>(null);
   const [priceError, setPriceError] = useState("");
+  const [bulkEdit, setBulkEdit] = useState<{ id: number; name: string; price: number; minQty: number; amount: number; hadRule: boolean } | null>(null);
+  const [bulkError, setBulkError] = useState("");
   const [newProductImage, setNewProductImage] = useState<File | null>(null);
   const [newProductPreview, setNewProductPreview] = useState<string | null>(null);
   const [imageTarget, setImageTarget] = useState<number | null>(null);
+  // Sửa tên / danh mục món. Giá không sửa ở đây: đổi giá phải qua quy trình duyệt (nút "Đổi giá").
+  const [productEdit, setProductEdit] = useState<{ id: number; name: string; category: string } | null>(null);
+  const [productEditError, setProductEditError] = useState("");
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   // Ảnh xem trước trong form Thêm món: tạo object URL và thu hồi khi đổi/đóng
@@ -150,6 +156,22 @@ export default function MenuOptionsPage() {
       toast.success(result.applied ? "Đã đổi giá món." : "Đã gửi yêu cầu đổi giá, chờ chủ quán duyệt.");
     },
     onError: (err: any) => setPriceError(errorMessage(err, "Đổi giá thất bại.")),
+  });
+
+  // Giảm theo số lượng: null = tắt
+  const bulkMutation = useMutation({
+    mutationFn: async (p: { id: number; minQty: number | null; amount: number }) =>
+      (await api.patch(`/api/v1/pos/products/${p.id}`, {
+        bulk_min_qty: p.minQty,
+        bulk_discount: p.minQty ? p.amount : 0,
+      })).data,
+    onSuccess: (_d, p) => {
+      setBulkEdit(null);
+      setBulkError("");
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      toast.success(p.minQty ? "Đã lưu giảm giá theo số lượng." : "Đã tắt giảm giá theo số lượng.");
+    },
+    onError: (err: any) => setBulkError(errorMessage(err, "Lưu giảm giá thất bại.")),
   });
 
   const resolveMutation = useMutation({
@@ -234,6 +256,26 @@ export default function MenuOptionsPage() {
     },
     onError: (err: any) => toast.error(errorMessage(err, "Xóa món thất bại.")),
   });
+
+  const updateProductMutation = useMutation({
+    mutationFn: async (p: { id: number; name: string; category: string }) =>
+      (await api.patch(`/api/v1/pos/products/${p.id}`, { name: p.name, category: p.category })).data,
+    onSuccess: () => {
+      setProductEdit(null);
+      setProductEditError("");
+      refreshMenu();
+      toast.success("Đã cập nhật món.");
+    },
+    onError: (err: any) => setProductEditError(errorMessage(err, "Cập nhật món thất bại.")),
+  });
+
+  const handleUpdateProduct = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!productEdit) return;
+    const name = productEdit.name.trim();
+    if (!name) return setProductEditError("Nhập tên món.");
+    updateProductMutation.mutate({ id: productEdit.id, name, category: productEdit.category.trim() });
+  };
 
   const handleDeleteProduct = (product: { id: number; name: string }) => {
     if (!confirm(`Xóa món "${product.name}" khỏi thực đơn?\nĐơn hàng và báo cáo cũ vẫn giữ nguyên.`)) return;
@@ -536,7 +578,7 @@ export default function MenuOptionsPage() {
                 <th className="px-5 py-3 font-semibold">Danh mục</th>
                 <th className="px-5 py-3 text-right font-semibold">Giá gốc</th>
                 <th className="px-5 py-3 font-semibold">Tùy chọn</th>
-                {canManagePrice && <th className="py-3 pr-5" aria-label="Thao tác" />}
+                {canManagePrice && <th className="sticky right-0 bg-slate-900 py-3 pr-5" aria-label="Thao tác" />}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -573,6 +615,35 @@ export default function MenuOptionsPage() {
                         </button>
                       )}
                     </div>
+                    {(canManagePrice || hasBulkRule(product)) && (
+                      <div className="mt-1.5 flex justify-end">
+                        <button
+                          type="button"
+                          disabled={!canManagePrice}
+                          onClick={() => {
+                            setBulkError("");
+                            const on = hasBulkRule(product);
+                            setBulkEdit({
+                              id: product.id,
+                              name: product.name,
+                              price: Number(product.price),
+                              minQty: on ? Number(product.bulk_min_qty) : 2,
+                              amount: on ? Number(product.bulk_discount) : 5000,
+                              hadRule: on,
+                            });
+                          }}
+                          className={`flex items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] font-semibold disabled:cursor-default ${
+                            hasBulkRule(product)
+                              ? "border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300"
+                              : "border-dashed border-slate-800 text-slate-500 hover:border-rose-500 hover:text-rose-500"
+                          }`}
+                          aria-label={`Giảm theo số lượng ${product.name}`}
+                        >
+                          <Percent className="h-3 w-3" />
+                          {hasBulkRule(product) ? bulkRuleLabel(product) : "Giảm theo SL"}
+                        </button>
+                      </div>
+                    )}
                   </td>
                   <td className="px-5 py-3">
                     <div className="flex flex-wrap gap-1.5">
@@ -590,7 +661,20 @@ export default function MenuOptionsPage() {
                     </div>
                   </td>
                   {canManagePrice && (
-                    <td className="py-3 pr-5 text-right">
+                    // Ghim cột thao tác bên phải: trên điện thoại bảng cuộn ngang nhưng nút Sửa/Xóa luôn thấy
+                    <td className="sticky right-0 bg-slate-900 py-3 pl-2 pr-3 text-right sm:pr-5">
+                      <div className="flex items-center justify-end gap-1">
+                      <button
+                        onClick={() => {
+                          setProductEditError("");
+                          setProductEdit({ id: product.id, name: product.name || "", category: product.category || "" });
+                        }}
+                        className="flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:border-indigo-500 hover:text-indigo-500"
+                        aria-label={`Sửa món ${product.name}`}
+                        title="Sửa món"
+                      >
+                        <Edit className="h-3 w-3" /> Sửa
+                      </button>
                       <button
                         onClick={() => handleDeleteProduct(product)}
                         disabled={deleteProductMutation.isPending && deleteProductMutation.variables === product.id}
@@ -602,6 +686,7 @@ export default function MenuOptionsPage() {
                           ? <Loader2 className="h-4 w-4 animate-spin" />
                           : <Trash2 className="h-4 w-4" />}
                       </button>
+                      </div>
                     </td>
                   )}
                 </tr>
@@ -728,6 +813,99 @@ export default function MenuOptionsPage() {
             >
               {changePriceMutation.isPending ? "Đang lưu…" : isOwner ? "Áp dụng giá mới" : "Gửi yêu cầu đổi giá"}
             </button>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: GIẢM GIÁ THEO SỐ LƯỢNG */}
+      {bulkEdit && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/80 backdrop-blur-sm sm:items-center sm:p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!Number.isInteger(bulkEdit.minQty) || bulkEdit.minQty < 2) {
+                setBulkError("Số lượng tối thiểu phải từ 2 trở lên.");
+                return;
+              }
+              if (!(bulkEdit.amount > 0)) {
+                setBulkError("Nhập số tiền giảm lớn hơn 0.");
+                return;
+              }
+              if (bulkEdit.amount >= bulkEdit.price * bulkEdit.minQty) {
+                setBulkError("Số tiền giảm phải nhỏ hơn giá của cả bộ.");
+                return;
+              }
+              bulkMutation.mutate({ id: bulkEdit.id, minQty: bulkEdit.minQty, amount: Math.round(bulkEdit.amount) });
+            }}
+            className="w-full max-w-sm space-y-4 rounded-t-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl sm:rounded-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-100">Giảm giá theo số lượng</h3>
+                <p className="text-xs text-slate-500">{bulkEdit.name} · giá gốc {money(bulkEdit.price)}</p>
+              </div>
+              <button type="button" onClick={() => setBulkEdit(null)} className="text-slate-500 hover:text-slate-200" aria-label="Đóng">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-500" htmlFor="bulk-qty">Mua đủ (phần)</label>
+                <input
+                  id="bulk-qty"
+                  type="number"
+                  inputMode="numeric"
+                  min={2}
+                  step={1}
+                  autoFocus
+                  value={bulkEdit.minQty}
+                  onChange={(e) => setBulkEdit({ ...bulkEdit, minQty: Number(e.target.value) })}
+                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-500" htmlFor="bulk-amount">Giảm (đ)</label>
+                <input
+                  id="bulk-amount"
+                  type="number"
+                  inputMode="numeric"
+                  min={1000}
+                  step={1000}
+                  value={bulkEdit.amount}
+                  onChange={(e) => setBulkEdit({ ...bulkEdit, amount: Number(e.target.value) })}
+                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+            </div>
+            {bulkEdit.minQty >= 2 && bulkEdit.amount > 0 && (
+              <p className="rounded-xl bg-slate-950 px-3.5 py-2.5 text-xs text-slate-400">
+                Cứ mỗi {bulkEdit.minQty} phần giảm {money(bulkEdit.amount)}: {bulkEdit.minQty} phần còn{" "}
+                <b className="text-slate-200">{money(bulkEdit.price * bulkEdit.minQty - bulkEdit.amount)}</b>,{" "}
+                {bulkEdit.minQty * 2} phần giảm {money(bulkEdit.amount * 2)}. Món tặng không tính.
+              </p>
+            )}
+            {bulkError && (
+              <p className="flex items-start gap-1.5 text-xs text-rose-500"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{bulkError}</p>
+            )}
+            <div className="flex gap-2">
+              {bulkEdit.hadRule && (
+                <button
+                  type="button"
+                  disabled={bulkMutation.isPending}
+                  onClick={() => bulkMutation.mutate({ id: bulkEdit.id, minQty: null, amount: 0 })}
+                  className="rounded-xl border border-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:border-rose-500 hover:text-rose-500 disabled:opacity-60"
+                >
+                  Tắt
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={bulkMutation.isPending}
+                className="flex-1 rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60"
+              >
+                {bulkMutation.isPending ? "Đang lưu…" : "Lưu"}
+              </button>
+            </div>
           </form>
         </div>
       )}
@@ -1093,6 +1271,57 @@ export default function MenuOptionsPage() {
               className="w-full rounded-xl bg-indigo-600 py-2.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
             >
               {createProductMutation.isPending ? (newProductImage ? "Đang tạo & tải ảnh…" : "Đang tạo…") : "Tạo món"}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {productEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <form onSubmit={handleUpdateProduct} className="relative w-full max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
+            <button type="button" onClick={() => setProductEdit(null)} className="absolute right-4 top-4 text-slate-500 hover:text-slate-100" aria-label="Đóng">
+              <X className="h-5 w-5" />
+            </button>
+            <h3 className="text-lg font-bold text-slate-100">Sửa món</h3>
+            <div>
+              <label className={labelClass} htmlFor="edit-product-name">Tên món</label>
+              <input
+                id="edit-product-name"
+                value={productEdit.name}
+                onChange={(e) => setProductEdit({ ...productEdit, name: e.target.value })}
+                className={inputClass}
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className={labelClass} htmlFor="edit-product-category">Danh mục</label>
+              <input
+                id="edit-product-category"
+                list="edit-product-categories"
+                value={productEdit.category}
+                onChange={(e) => setProductEdit({ ...productEdit, category: e.target.value })}
+                placeholder="VD: Ăn vặt"
+                className={inputClass}
+              />
+              <datalist id="edit-product-categories">
+                {categories.map((category) => <option key={category} value={category} />)}
+              </datalist>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Giá, ảnh và giảm theo số lượng sửa bằng các nút ngay trên dòng món.
+            </p>
+            {productEditError && (
+              <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-semibold text-rose-500">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{productEditError}</span>
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={updateProductMutation.isPending}
+              className="w-full rounded-xl bg-indigo-600 py-2.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
+            >
+              {updateProductMutation.isPending ? "Đang lưu…" : "Lưu thay đổi"}
             </button>
           </form>
         </div>

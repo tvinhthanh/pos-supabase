@@ -1,9 +1,9 @@
 "use client";
 
 import React from "react";
-import { Clock, Printer, Undo2 } from "lucide-react";
+import { Clock, Printer, RotateCcw, Undo2 } from "lucide-react";
 
-import { paymentLabel } from "@/components/pos/helpers";
+import { orderCode, paymentLabel } from "@/components/pos/helpers";
 
 interface Props {
   orders: any[];
@@ -11,10 +11,12 @@ interface Props {
   isStaff: boolean;
   onViewReceipt: (order: any) => void;
   onCancelOrder: (orderId: number) => void;
+  /** Khôi phục đơn đã hủy / đã hoàn tiền (chỉ chủ quán, quản lý) */
+  onRestoreOrder: (orderId: number) => void;
 }
 
 /** Tab "Đơn hàng gần đây" của trang POS. */
-export default function OrderHistoryTab({ orders, isStaff, onViewReceipt, onCancelOrder }: Props) {
+export default function OrderHistoryTab({ orders, isStaff, onViewReceipt, onCancelOrder, onRestoreOrder }: Props) {
   return (
     <div className="flex-1 overflow-hidden flex flex-col bg-slate-900/20 border border-slate-850 rounded-2xl p-4 md:p-6">
       <h3 className="text-sm font-bold text-slate-200 mb-4 flex items-center">
@@ -27,7 +29,7 @@ export default function OrderHistoryTab({ orders, isStaff, onViewReceipt, onCanc
           <table className="w-full min-w-[560px] text-left text-xs border-collapse">
             <thead>
               <tr className="text-slate-500 border-b border-slate-800 font-semibold uppercase tracking-wider">
-                <th className="pb-3 w-16">Mã đơn</th>
+                <th className="pb-3 w-24">Mã đơn</th>
                 <th className="pb-3">Thời gian</th>
                 <th className="pb-3">Khách hàng</th>
                 <th className="pb-3 text-right">Tổng tiền</th>
@@ -39,7 +41,7 @@ export default function OrderHistoryTab({ orders, isStaff, onViewReceipt, onCanc
             <tbody className="divide-y divide-slate-800/60">
               {orders.map((ord: any) => (
                 <tr key={ord.id} className="hover:bg-slate-900/30 transition-colors group">
-                  <td className="py-3 font-mono font-bold text-indigo-600 dark:text-indigo-400">#{ord.id}</td>
+                  <td className="py-3 font-mono font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">{orderCode(ord)}</td>
                   <td className="py-3 text-slate-400">
                     {new Date(ord.date).toLocaleTimeString("vi-VN")} - {new Date(ord.date).toLocaleDateString("vi-VN")}
                   </td>
@@ -65,16 +67,26 @@ export default function OrderHistoryTab({ orders, isStaff, onViewReceipt, onCanc
                         <button
                           onClick={() => onViewReceipt(ord)}
                           title="Xem hóa đơn/In bill"
-                          aria-label={`Xem hóa đơn #${ord.id}`}
+                          aria-label={`Xem hóa đơn ${orderCode(ord)}`}
                           className="p-1.5 bg-slate-800 hover:bg-slate-750 hover:text-slate-100 rounded-lg text-slate-400 transition-colors"
                         >
                           <Printer className="w-3.5 h-3.5" />
                         </button>
-                        {ord.status === "completed" && (
+                        {(ord.status === "refunded" || ord.status === "partially_refunded" || ord.has_refund) && (
+                          <button
+                            onClick={() => onRestoreOrder(ord.id)}
+                            title="Khôi phục đơn đã hủy"
+                            aria-label={`Khôi phục đơn ${orderCode(ord)}`}
+                            className="p-1.5 bg-emerald-500/10 hover:bg-emerald-500 hover:text-white rounded-lg text-emerald-600 dark:text-emerald-400 transition-colors"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {ord.status === "completed" && !ord.has_refund && (
                           <button
                             onClick={() => onCancelOrder(ord.id)}
                             title="Hủy đơn hàng"
-                            aria-label={`Hủy đơn #${ord.id}`}
+                            aria-label={`Hủy đơn ${orderCode(ord)}`}
                             className="p-1.5 bg-rose-500/10 hover:bg-rose-500 hover:text-white rounded-lg text-rose-600 dark:text-rose-400 transition-colors"
                           >
                             <Undo2 className="w-3.5 h-3.5" />

@@ -4,7 +4,7 @@ import React from "react";
 import { Check, ChefHat } from "lucide-react";
 
 import { optionSummary } from "@/utils/productOptions";
-import { pendingKitchenItemCount } from "@/components/pos/helpers";
+import { orderCode, pendingKitchenItemCount } from "@/components/pos/helpers";
 
 interface Props {
   orders: any[];
@@ -27,7 +27,7 @@ export default function KitchenTab({ orders, tables, onServe, serving }: Props) 
             <div key={order.id} className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-sm font-bold text-slate-100">Đơn #{order.id}</div>
+                  <div className="text-sm font-bold text-slate-100">Đơn {orderCode(order)}</div>
                   <div className="text-xs font-semibold text-slate-500">
                     {tables.find((table: any) => table.id === order.table_id)?.name || "Mang về"} ·{" "}
                     {new Date(order.date).toLocaleTimeString("vi-VN")}

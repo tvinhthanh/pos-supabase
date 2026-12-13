@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/utils/api";
 import { AlertCircle, Calendar, ChevronDown, DollarSign, FileText, Lock, Unlock, X } from "lucide-react";
-import { BUSINESS_DAY_START_HOUR, businessDayRange, orderItemCount, paymentLabel } from "@/components/pos/helpers";
+import { BUSINESS_DAY_START_HOUR, businessDayRange, orderCode, orderItemCount, paymentLabel } from "@/components/pos/helpers";
 
 interface ShiftModalProps {
   isOpen: boolean;
@@ -193,7 +193,7 @@ export default function ShiftModal({ isOpen, onClose }: ShiftModalProps) {
                                 <li key={order.id} className="flex items-center justify-between gap-3 py-2 text-xs">
                                   <div className="min-w-0">
                                     <span className="block font-semibold text-slate-200">
-                                      #{order.id} · {new Date(order.date).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}
+                                      {orderCode(order)} · {new Date(order.date).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}
                                     </span>
                                     <span className="block truncate text-[11px] text-slate-500">
                                       {orderItemCount(order)} món · {paymentLabel(order.payment_method || "")}

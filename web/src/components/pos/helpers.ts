@@ -32,6 +32,10 @@ export const isInBusinessDay = (iso: string, at: Date = new Date()) => {
   return t >= from && t < to;
 };
 
+/** Mã đơn để hiển thị: DDMMYY-STT theo ngày (DB cấp); đơn cũ chưa có mã thì về #id. */
+export const orderCode = (order: { order_code?: string | null; id?: number | string | null } | null | undefined) =>
+  order?.order_code || (order?.id != null ? `#${order.id}` : "");
+
 export const orderItemCount =(order: any) =>
   (order?.items || []).reduce((sum: number, item: any) => sum + Number(item.quantity || 0), 0);
 
