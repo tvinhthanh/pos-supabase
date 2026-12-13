@@ -170,6 +170,9 @@ KOT báo bếp · Tạm tính (pre-receipt) · Hóa đơn thanh toán · Phiếu
 6. Trừ ngược điểm + `total_spent` của khách; trừ `shift.total_sales`.
 7. Lý do hủy / hoàn **bắt buộc**, không rỗng (12/2026).
 
+Bước 5 (hoàn kho) **trước 12/2026 chưa từng chạy**: hủy đơn đã thanh toán không trả nguyên liệu.
+Từ `20261208000100`, trigger trên trạng thái đơn làm việc này, và khôi phục đơn trừ lại kho.
+
 **Khôi phục đơn đã hủy** (12/2026, RPC `restore_order`, owner / manager, bắt buộc lý do):
 không xóa khoản hoàn (sổ cái append-only), mà ghi `refund_reversals` để đảo khoản hoàn, ghi sổ quỹ
 khoản **thu**, trả đơn về `completed`, cộng lại điểm. Doanh số ca được dựng lại từ các đơn
