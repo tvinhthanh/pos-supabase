@@ -491,7 +491,8 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
       .select(`*,
         product_recipes(id, ingredient_id, quantity, ingredients(name, unit, cost_price)),
         product_option_groups(option_groups(id, name, min_select, max_select, sort_order, is_active,
-          option_items(id, name, price_delta, is_default, sort_order, is_active)))`)
+          option_items(id, name, price_delta, is_default, sort_order, is_active),
+          option_group_price_caps(when_option_item_id, max_total_delta)))`)
       .eq("branch_id", branchId)
       .eq("is_active", true)
       .order("name");
@@ -502,8 +503,12 @@ async function get(pathWithQuery: string, config?: ApiConfig): Promise<ApiRespon
       const option_groups = (product_option_groups || [])
         .map((link: any) => link.option_groups)
         .filter((group: any) => group?.is_active)
-        .map((group: any) => ({
+        .map(({ option_group_price_caps, ...group }: any) => ({
           ...group,
+          price_caps: (option_group_price_caps || []).map((cap: any) => ({
+            when_option_item_id: cap.when_option_item_id ?? null,
+            max_total_delta: Number(cap.max_total_delta || 0),
+          })),
           option_items: (group.option_items || [])
             .filter((item: any) => item.is_active)
             .sort(bySortOrder),

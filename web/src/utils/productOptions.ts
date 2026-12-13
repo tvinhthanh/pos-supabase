@@ -17,7 +17,30 @@ export interface OptionGroup {
   max_select: number;
   sort_order: number;
   option_items: OptionItem[];
+  /** Trần tiền cộng thêm của nhóm; when_option_item_id = chỉ áp khi mục đó được chọn. */
+  price_caps?: { when_option_item_id: number | null; max_total_delta: number }[];
 }
+
+/**
+ * Tùy chọn đã chọn, tiền cộng thêm đã áp trần của nhóm (giống app.option_deltas ở DB):
+ * mục đầu đủ giá, mục sau lấy phần còn lại, hết trần thì 0đ.
+ * VD Gà viên size M: 5 sốt × 5.000đ nhưng trần 15.000đ → 5k, 5k, 5k, 0, 0.
+ */
+export const selectedOptionsOf = (groups: OptionGroup[], pickedIds: number[]): SelectedOption[] =>
+  groups.flatMap((group) => {
+    const caps = (group.price_caps || [])
+      .filter((cap) => cap.when_option_item_id == null || pickedIds.includes(cap.when_option_item_id))
+      .map((cap) => cap.max_total_delta);
+    let remaining = caps.length ? Math.min(...caps) : Infinity;
+    return group.option_items
+      .filter((item) => pickedIds.includes(item.id))
+      .map((item) => {
+        const full = Number(item.price_delta || 0);
+        const charged = Math.max(0, Math.min(full, remaining));
+        remaining -= charged;
+        return { option_item_id: item.id, group_name: group.name, option_name: item.name, price_delta: charged };
+      });
+  });
 
 /** Tùy chọn đã chọn trên một dòng món (giỏ hàng hoặc hóa đơn đã lưu). */
 export interface SelectedOption {
