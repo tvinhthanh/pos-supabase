@@ -3,8 +3,22 @@
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/utils/api";
-import { Scale, Plus, CheckCircle, XCircle, AlertCircle } from "lucide-react";
+import { Scale, Plus, CheckCircle, XCircle } from "lucide-react";
 import { toast } from "@/components/Toaster";
+
+// Kiểm dư làm kho TĂNG, các loại còn lại làm kho GIẢM. Người dùng chỉ nhập số lượng,
+// dấu lấy theo loại (DB cũng chặn phiếu sai dấu).
+const ADJUSTMENT_TYPES: { value: string; label: string; sign: 1 | -1 }[] = [
+  { value: "DAMAGED", label: "Hư hỏng", sign: -1 },
+  { value: "EXPIRED", label: "Hết hạn", sign: -1 },
+  { value: "LOSS", label: "Thất thoát", sign: -1 },
+  { value: "FOUND", label: "Kiểm dư (thừa so với sổ)", sign: 1 },
+];
+const STATUS_LABELS: Record<string, { label: string; className: string }> = {
+  PENDING: { label: "Chờ duyệt", className: "bg-amber-500/20 text-amber-400" },
+  APPROVED: { label: "Đã duyệt", className: "bg-emerald-500/20 text-emerald-400" },
+  REJECTED: { label: "Từ chối", className: "bg-rose-500/20 text-rose-400" },
+};
 
 export default function AdjustmentsPage() {
   const queryClient = useQueryClient();
@@ -29,11 +43,15 @@ export default function AdjustmentsPage() {
     }
   });
 
+  const sign = ADJUSTMENT_TYPES.find((t) => t.value === type)?.sign ?? -1;
+  const amount = Math.abs(parseFloat(quantityDelta) || 0);
+  const unit = ingredients.find((i: any) => String(i.id) === ingredientId)?.unit || "";
+
   const createMutation = useMutation({
     mutationFn: async () => {
       const res = await api.post("/api/v1/adjustments", {
         ingredient_id: parseInt(ingredientId),
-        quantity_delta: parseFloat(quantityDelta) || 0,
+        quantity_delta: sign * amount,
         type,
         reason
       });
@@ -44,6 +62,24 @@ export default function AdjustmentsPage() {
       setIngredientId("");
       setQuantityDelta("");
       setReason("");
+      toast.success("Đã gửi phiếu, chờ quản lý duyệt.");
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.detail || "Tạo phiếu thất bại");
+    }
+  });
+
+  const rejectMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await api.post(`/api/v1/adjustments/${id}/reject`);
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["adjustments"] });
+      toast.success("Đã từ chối phiếu. Kho không đổi.");
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.detail || "Từ chối thất bại");
     }
   });
 
@@ -64,6 +100,10 @@ export default function AdjustmentsPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (amount <= 0) {
+      toast.error("Nhập số lượng lớn hơn 0.");
+      return;
+    }
     createMutation.mutate();
   };
 
@@ -106,30 +146,35 @@ export default function AdjustmentsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Thay đổi số lượng (Âm/Dương)</label>
-                <input 
-                  type="number"
-                  step="0.01"
-                  required
-                  value={quantityDelta}
-                  onChange={(e) => setQuantityDelta(e.target.value)}
-                  placeholder="-100 hoặc +50"
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
                 <label className="block text-xs font-medium text-slate-400 mb-1">Loại điều chỉnh</label>
                 <select 
                   value={type}
                   onChange={(e) => setType(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
                 >
-                  <option value="DAMAGED">Hư hỏng (DAMAGED)</option>
-                  <option value="EXPIRED">Hết hạn (EXPIRED)</option>
-                  <option value="LOSS">Thất thoát (LOSS)</option>
-                  <option value="FOUND">Kiểm dư (FOUND)</option>
+                  {ADJUSTMENT_TYPES.map((t) => (
+                    <option key={t.value} value={t.value}>{t.label}</option>
+                  ))}
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">Số lượng{unit ? ` (${unit})` : ""}</label>
+                <input 
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={quantityDelta}
+                  onChange={(e) => setQuantityDelta(e.target.value)}
+                  placeholder="VD: 100"
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
+                />
+                {amount > 0 && (
+                  <p className={`mt-1 text-xs font-semibold ${sign > 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                    Duyệt xong kho sẽ {sign > 0 ? "tăng" : "giảm"} {amount} {unit}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -183,19 +228,31 @@ export default function AdjustmentsPage() {
                           </td>
                           <td className="px-6 py-4">
                             <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                              adj.status === "APPROVED" ? "bg-emerald-500/20 text-emerald-400" : "bg-amber-500/20 text-amber-400"
+                              (STATUS_LABELS[adj.status] || STATUS_LABELS.PENDING).className
                             }`}>
-                              {adj.status}
+                              {STATUS_LABELS[adj.status]?.label || adj.status}
                             </span>
                           </td>
                           <td className="px-6 py-4 text-center">
                             {adj.status === "PENDING" ? (
-                              <button
-                                onClick={() => approveMutation.mutate(adj.id)}
-                                className="px-3 py-1 bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white rounded-lg text-xs font-bold transition-colors"
-                              >
-                                Duyệt ngay
-                              </button>
+                              <div className="flex items-center justify-center gap-2">
+                                <button
+                                  onClick={() => approveMutation.mutate(adj.id)}
+                                  disabled={approveMutation.isPending || rejectMutation.isPending}
+                                  className="px-3 py-1 bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white rounded-lg text-xs font-bold transition-colors disabled:opacity-50"
+                                >
+                                  Duyệt
+                                </button>
+                                <button
+                                  onClick={() => rejectMutation.mutate(adj.id)}
+                                  disabled={approveMutation.isPending || rejectMutation.isPending}
+                                  className="px-3 py-1 bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white rounded-lg text-xs font-bold transition-colors disabled:opacity-50"
+                                >
+                                  Từ chối
+                                </button>
+                              </div>
+                            ) : adj.status === "REJECTED" ? (
+                              <XCircle className="w-5 h-5 text-rose-500 mx-auto" />
                             ) : (
                               <CheckCircle className="w-5 h-5 text-emerald-500 mx-auto" />
                             )}

@@ -1140,6 +1140,16 @@ async function post(path: string, payload?: any, _config?: ApiConfig): Promise<A
     return asResponse(data);
   }
 
+  if (path.match(/^\/api\/v1\/adjustments\/\d+\/reject$/)) {
+    const { data, error } = await getSupabase().rpc("approve_inventory_adjustment", {
+      p_adjustment_id: Number(path.split("/")[4]),
+      p_approved: false,
+      p_note: payload?.note || null,
+    });
+    if (error) toApiError(error);
+    return asResponse(data);
+  }
+
   if (path.match(/^\/api\/v1\/adjustments\/\d+\/approve$/)) {
     const adjustmentId = Number(path.split("/")[4]);
     const { data, error } = await getSupabase().rpc("approve_inventory_adjustment", {
