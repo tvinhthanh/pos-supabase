@@ -6,6 +6,7 @@ import { Check, Minus, Plus, X } from "lucide-react";
 import {
   groupRuleLabel,
   groupSelectionError,
+  selectedOptionsOf,
   unitPriceOf,
   type OptionGroup,
   type SelectedOption,
@@ -55,18 +56,10 @@ export default function ProductOptionsModal({ product, onClose, onConfirm }: Pro
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const selectedOptions = useMemo<SelectedOption[]>(() => {
-    return product.option_groups.flatMap((group) =>
-      group.option_items
-        .filter((item) => (picked[group.id] || []).includes(item.id))
-        .map((item) => ({
-          option_item_id: item.id,
-          group_name: group.name,
-          option_name: item.name,
-          price_delta: Number(item.price_delta || 0),
-        }))
-    );
-  }, [product, picked]);
+  const selectedOptions = useMemo<SelectedOption[]>(
+    () => selectedOptionsOf(product.option_groups, Object.values(picked).flat()),
+    [product, picked]
+  );
 
   const unitPrice = unitPriceOf(product.price, selectedOptions);
   const errors = product.option_groups
@@ -134,6 +127,18 @@ export default function ProductOptionsModal({ product, onClose, onConfirm }: Pro
                     {error || groupRuleLabel(group)}
                   </span>
                 </div>
+                {(() => {
+                  const pickedIds = Object.values(picked).flat();
+                  const caps = (group.price_caps || []).filter(
+                    (cap) => cap.when_option_item_id == null || pickedIds.includes(cap.when_option_item_id)
+                  );
+                  if (!caps.length) return null;
+                  return (
+                    <p className="-mt-1 mb-2 text-[11px] font-semibold text-amber-400">
+                      Tổng tiền {group.name.toLowerCase()} tối đa {money(Math.min(...caps.map((cap) => cap.max_total_delta)))}
+                    </p>
+                  );
+                })()}
                 <div className="space-y-1.5">
                   {group.option_items.map((item) => {
                     const isPicked = current.includes(item.id);
